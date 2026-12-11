@@ -191,6 +191,8 @@ function scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling) {
   };
 }
 
+const SKIP_DYNAMIC_SMN = new Set(["LEI", "BEZ", "GOE", "MUB", "PSI"]);
+
 function buildCandidates(originLat, originLon, stations, fogCeiling) {
   const stationsByAbbr = Object.create(null);
   for (const s of stations) stationsByAbbr[s.abbr] = s;
@@ -209,6 +211,9 @@ function buildCandidates(originLat, originLon, stations, fogCeiling) {
   }
 
   for (const s of validStations) {
+    if (SKIP_DYNAMIC_SMN.has(s.abbr)) {
+      continue;
+    }
     if (s.sun_min < 5.0 || (s.precip_mm || 0.0) >= 0.2 || s.elevation_m > 2550) {
       continue;
     }
@@ -508,16 +513,11 @@ export async function findSunEscape({
 
   const candidates = buildCandidates(lat, lon, stations, fogCeiling);
   const nowEpoch = Date.now() / 1000.0;
+  const MIN_OPTIONS = 4;
 
-  let sunnyPool = candidates.filter(
+  const sunnyPool = candidates.filter(
     (c) => c.effective_sun >= 5.0 && c.precip_mm < 0.2
   );
-  if (!sunnyPool.length) {
-    sunnyPool = candidates.filter(
-      (c) => c.effective_sun >= 3.0 && c.precip_mm < 0.2
-    );
-  }
-
   const northPool = sunnyPool
     .filter((c) => c.region === "north" || c.straight_km <= 95.0)
     .sort(
@@ -527,38 +527,65 @@ export async function findSunEscape({
         (b.straight_km - b.effective_sun * 2.5)
     );
 
-  const northSlice = northPool.slice(0, 10);
-  let routed = await routeBatch(
-    northSlice,
-    lat,
-    lon,
-    originStation,
-    originLabel,
-    nowEpoch,
-    165
-  );
+  const seenIds = new Set();
+  async function tryStage(slice, maxMin) {
+    const fresh = slice.filter((c) => !seenIds.has(c.id));
+    fresh.forEach((c) => seenIds.add(c.id));
+    if (!fresh.length) return [];
+    return routeBatch(
+      fresh,
+      lat,
+      lon,
+      originStation,
+      originLabel,
+      nowEpoch,
+      maxMin
+    );
+  }
 
-  let expandedNational = false;
-  if (!routed.length && sunnyPool.length) {
-    expandedNational = true;
-    const northSet = new Set(northSlice);
+  // Stage 1: Closest sunny regional spots
+  let routed = await tryStage(northPool.slice(0, 10), 165);
+
+  // Stage 1b: Additional regional spots if fewer than MIN_OPTIONS
+  if (routed.length < MIN_OPTIONS && northPool.length > 10) {
+    const moreRegional = await tryStage(northPool.slice(10, 18), 165);
+    routed = routed.concat(moreRegional);
+  }
+
+  const hadRegional = routed.length > 0;
+  let ranNational = false;
+
+  // Stage 2: National top-up if regional results are empty or fewer than MIN_OPTIONS
+  if (routed.length < MIN_OPTIONS && sunnyPool.length) {
+    ranNational = true;
     const nationalPool = sunnyPool
-      .filter((c) => !northSet.has(c))
+      .filter((c) => !seenIds.has(c.id))
       .sort(
         (a, b) =>
           a.straight_km -
           a.effective_sun * 4.0 -
           (b.straight_km - b.effective_sun * 4.0)
       );
-    routed = await routeBatch(
-      nationalPool.slice(0, 8),
-      lat,
-      lon,
-      originStation,
-      originLabel,
-      nowEpoch,
-      null
-    );
+    const natRoutes = await tryStage(nationalPool.slice(0, 8), null);
+    routed = routed.concat(natRoutes);
+  }
+
+  // Stage 3: Partly-sunny (>= 3/10 min) top-up if still fewer than MIN_OPTIONS
+  if (routed.length < MIN_OPTIONS) {
+    const partlyPool = candidates
+      .filter((c) => !seenIds.has(c.id) && c.effective_sun >= 3.0 && c.precip_mm < 0.2)
+      .sort((a, b) => {
+        const aNorth = a.region === "north" || a.straight_km <= 95.0 ? 0 : 1;
+        const bNorth = b.region === "north" || b.straight_km <= 95.0 ? 0 : 1;
+        if (aNorth !== bNorth) return aNorth - bNorth;
+        return (
+          a.straight_km -
+          a.effective_sun * 3.0 -
+          (b.straight_km - b.effective_sun * 3.0)
+        );
+      });
+    const partlyRoutes = await tryStage(partlyPool.slice(0, 6), null);
+    routed = routed.concat(partlyRoutes);
   }
 
   if (!routed.length) {
@@ -577,6 +604,31 @@ export async function findSunEscape({
   }
 
   routed = await attachArrivalForecasts(routed, simulateFog, nowEpoch);
+
+  // If all regional options are forecast to fade by arrival and national wasn't checked yet, pull national sunny spots too
+  if (
+    hadRegional &&
+    !ranNational &&
+    routed.every((r) => r.arrival_forecast && r.arrival_forecast.trend === "fading")
+  ) {
+    const nationalPool = sunnyPool
+      .filter((c) => !seenIds.has(c.id))
+      .sort(
+        (a, b) =>
+          a.straight_km -
+          a.effective_sun * 4.0 -
+          (b.straight_km - b.effective_sun * 4.0)
+      );
+    const natRoutes = await tryStage(nationalPool.slice(0, 8), null);
+    if (natRoutes.length) {
+      const natWithFc = await attachArrivalForecasts(natRoutes, simulateFog, nowEpoch);
+      routed = routed.concat(natWithFc).sort(
+        (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
+      );
+    }
+  }
+
+  const expandedNational = !hadRegional && routed.length > 0;
 
   return {
     status: "found",

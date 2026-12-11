@@ -263,6 +263,11 @@ test("live escape from Zürich HB and Schaffhausen with simulated fog", async ()
   assert.ok(zrh.best.sbb_app_url.includes("time="));
   assert.ok(zrh.best.arrival_forecast);
   assert.equal(zrh.best.arrival_forecast.trend, "sunny");
+  assert.ok(zrh.alternatives.length >= 3);
+  const blockedIds = new Set(["smn_lei", "smn_bez", "smn_goe", "smn_mub", "smn_psi"]);
+  for (const cand of [zrh.best, ...zrh.alternatives]) {
+    assert.ok(!blockedIds.has(cand.id));
+  }
   for (const leg of zrh.best.itinerary.legs) {
     assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
     assert.ok(!["START", "END"].includes(leg.to.toUpperCase()));
@@ -277,6 +282,10 @@ test("live escape from Zürich HB and Schaffhausen with simulated fog", async ()
   assert.equal(sh.status, "found");
   assert.ok(sh.best);
   assert.ok(sh.best.sun_min >= 5.0);
+  assert.ok(sh.alternatives.length >= 3);
+  for (const cand of [sh.best, ...sh.alternatives]) {
+    assert.ok(!blockedIds.has(cand.id));
+  }
   assert.ok(sh.best.itinerary.legs.length > 0);
   for (const leg of sh.best.itinerary.legs) {
     assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
