@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="de-CH">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Muess id Sunne</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <main class="main-stage">
+      <!-- 1. START VIEW: Single minimal SBB Red button -->
+      <section id="view-start" class="view view-start active">
+        <button id="btn-hero-start" type="button" class="hero-cta">
+          <svg class="hero-cta-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"></circle>
+            <path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"></path>
+          </svg>
+          <span>Ich bin en Gallmann und muess id Sunne</span>
+        </button>
+      </section>
+
+      <!-- 2. LOADING VIEW -->
+      <section id="view-loading" class="view view-loading" hidden>
+        <div class="swiss-spinner" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="40" height="40">
+            <circle cx="20" cy="20" r="17" fill="none" stroke="#DCDCDC" stroke-width="2"></circle>
+            <circle cx="20" cy="20" r="17" fill="none" stroke="#EB0000" stroke-width="2" stroke-dasharray="28 80" stroke-linecap="round"></circle>
+          </svg>
+        </div>
+        <p id="loading-quip" class="loading-quip">Sueche s'nächste Loch im Hochnebel...</p>
+        <button id="btn-cancel-gps" type="button" class="text-link-btn" hidden>
+          Standort vo Hand iigäh
+        </button>
+      </section>
+
+      <!-- 3. MANUAL LOCATION VIEW -->
+      <section id="view-location" class="view view-location" hidden>
+        <div class="sbb-panel location-card">
+          <p id="gps-notice" class="notice-bar" hidden></p>
+          <h1 class="location-title">Wo hocksch grad im Näbel?</h1>
+          <p class="location-sub">
+            Gib dini Adrässe oder e ÖV-Haltestell ii.
+          </p>
+
+          <form id="location-form" class="location-form" autocomplete="off">
+            <div class="input-wrap">
+              <input
+                id="location-input"
+                type="text"
+                placeholder="z.B. Bahnhofstrasse 1, Zürich oder Schaffhausen"
+                aria-label="Standort oder ÖV-Haltestell"
+                aria-autocomplete="list"
+                aria-controls="geocode-dropdown"
+              />
+              <button
+                id="btn-clear-input"
+                type="button"
+                class="clear-btn"
+                aria-label="Iigab lösche"
+                hidden
+              >
+                ×
+              </button>
+              <ul id="geocode-dropdown" class="dropdown" role="listbox" hidden></ul>
+            </div>
+            <button id="btn-submit-location" type="submit" class="sbb-btn-primary">
+              Id Sunne
+            </button>
+          </form>
+
+          <div class="quick-chips-wrap">
+            <span class="chips-label">Schnellwahl</span>
+            <div class="quick-chips">
+              <button type="button" class="chip-btn" data-name="Zürich HB" data-lat="47.37785" data-lon="8.54035">
+                Zürich HB
+              </button>
+              <button type="button" class="chip-btn" data-name="Schaffhausen" data-lat="47.69835" data-lon="8.63275">
+                Schaffhausen
+              </button>
+              <button type="button" class="chip-btn" data-name="Winterthur" data-lat="47.50034" data-lon="8.72382">
+                Winterthur
+              </button>
+              <button type="button" class="chip-btn" data-name="Bülach" data-lat="47.52431" data-lon="8.53723">
+                Bülach
+              </button>
+              <button type="button" class="chip-btn" data-name="Zürich Oerlikon" data-lat="47.41153" data-lon="8.54412">
+                Zürich Oerlikon
+              </button>
+            </div>
+          </div>
+
+          <div class="location-actions">
+            <button id="btn-retry-gps" type="button" class="text-link-btn">
+              Nomol mit GPS probiere
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. RESULTS VIEW -->
+      <section id="view-results" class="view view-results" hidden>
+        <header class="results-topbar">
+          <button id="btn-change-location" type="button" class="topbar-origin">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M8 14.5s4.5-4.4 4.5-8a4.5 4.5 0 1 0-9 0c0 3.6 4.5 8 4.5 8Z"></path>
+              <circle cx="8" cy="6.5" r="1.5"></circle>
+            </svg>
+            <span id="topbar-origin-label">Standort</span>
+            <span class="topbar-edit">Änderä</span>
+          </button>
+          <div id="topbar-weather" class="topbar-weather" hidden></div>
+        </header>
+
+        <div id="sim-strip" class="sim-strip" hidden>
+          <span>Test-Modus: Hochnebel ca. 820 m</span>
+          <button id="btn-exit-sim" type="button" class="text-link-btn">Beände</button>
+        </div>
+
+        <div id="results-content" class="results-content"></div>
+
+        <!-- Collapsible Map -->
+        <div id="map-panel" class="sbb-panel map-panel" hidden>
+          <button id="btn-toggle-map" type="button" class="map-toggle-btn" aria-expanded="false">
+            <span class="map-toggle-label">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <path d="M1.5 3.5 5.5 2l5 2 4-1.5v10l-4 1.5-5-2-4 1.5v-10Z"></path>
+                <path d="M5.5 2v10M10.5 4v10"></path>
+              </svg>
+              <span>Sunne-Charte &amp; Route</span>
+            </span>
+            <svg class="toggle-chevron" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <path d="m4 6 4 4 4-4"></path>
+            </svg>
+          </button>
+          <div id="map-container-wrap" class="map-container-wrap" hidden>
+            <div id="map" class="map-canvas"></div>
+            <div class="map-legend">
+              <span><i class="dot dot-sun"></i> Sunne (&ge;5/10)</span>
+              <span><i class="dot dot-fog"></i> Grau / Näbel</span>
+              <span><i class="dot dot-route"></i> ÖV-Route</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span id="footer-meta" class="footer-meta">Daten: MeteoSchweiz (OGD) &amp; Transitous / OpenDataCH</span>
+      <span class="footer-sep" aria-hidden="true">·</span>
+      <button id="btn-toggle-sim" type="button" class="footer-sim-btn">
+        Test-Modus (Hochnebel simulieren)
+      </button>
+    </footer>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script src="/app.js"></script>
+</body>
+</html>
