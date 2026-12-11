@@ -1,6 +1,2 @@
-cache.db
-cache.db-shm
-cache.db-wal
-__pycache__/
-*.pyc
 .DS_Store
+node_modules/

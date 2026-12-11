@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  applyFogSimulation,
+  estimateFogCeiling,
+  getSolarStatus,
+} from "../js/meteoswiss.js";
+import { findSunEscape, sanitizeItineraryLabels } from "../js/sun_finder.js";
+import {
+  decodePolyline,
+  fmtDuration,
+  geocodeSuggestions,
+  parseMotisItinerary,
+} from "../js/transit_router.js";
+
+test("solar elevation distinguishes midday from midnight", () => {
+  const midday = new Date("2026-06-21T11:30:00Z");
+  const midnight = new Date("2026-06-21T23:30:00Z");
+  const stDay = getSolarStatus(47.38, 8.54, midday);
+  const stNight = getSolarStatus(47.38, 8.54, midnight);
+  assert.equal(stDay.is_night, false);
+  assert.ok(stDay.elevation_deg > 50);
+  assert.equal(stNight.is_night, true);
+  assert.ok(stNight.elevation_deg < -10);
+});
+
+test("fog ceiling estimator detects inversion vs uniform overcast", () => {
+  const inversionStations = [
+    { abbr: "KLO", lat: 47.48, elevation_m: 426, sun_min: 0.0, humidity_pct: 94.0, precip_mm: 0.0 },
+    { abbr: "SHA", lat: 47.69, elevation_m: 438, sun_min: 0.0, humidity_pct: 92.0, precip_mm: 0.0 },
+    { abbr: "REH", lat: 47.43, elevation_m: 444, sun_min: 0.0, humidity_pct: 95.0, precip_mm: 0.0 },
+    { abbr: "UEB", lat: 47.35, elevation_m: 854, sun_min: 10.0, humidity_pct: 45.0, precip_mm: 0.0 },
+    { abbr: "HOE", lat: 47.37, elevation_m: 1133, sun_min: 10.0, humidity_pct: 40.0, precip_mm: 0.0 },
+  ];
+  const res = estimateFogCeiling(inversionStations);
+  assert.equal(res.detected, true);
+  assert.ok(res.ceiling_m >= 550 && res.ceiling_m <= 800);
+
+  const overcastStations = [
+    { abbr: "KLO", lat: 47.48, elevation_m: 426, sun_min: 0.0, humidity_pct: 94.0, precip_mm: 0.0 },
+    { abbr: "SHA", lat: 47.69, elevation_m: 438, sun_min: 0.0, humidity_pct: 92.0, precip_mm: 0.0 },
+    { abbr: "REH", lat: 47.43, elevation_m: 444, sun_min: 0.0, humidity_pct: 95.0, precip_mm: 0.0 },
+    { abbr: "UEB", lat: 47.35, elevation_m: 854, sun_min: 0.0, humidity_pct: 98.0, precip_mm: 0.0 },
+    { abbr: "SAE", lat: 47.25, elevation_m: 2501, sun_min: 0.0, humidity_pct: 99.0, precip_mm: 0.0 },
+  ];
+  const resOvercast = estimateFogCeiling(overcastStations);
+  assert.equal(resOvercast.detected, false);
+  assert.equal(resOvercast.ceiling_m, null);
+});
+
+test("applyFogSimulation simulates ceiling without mutating input", () => {
+  const sample = [
+    { abbr: "KLO", lat: 47.48, elevation_m: 426.0, sun_min: 8.0, humidity_pct: 50.0, temp_c: 10.0 },
+    { abbr: "UEB", lat: 47.35, elevation_m: 854.0, sun_min: 0.0, humidity_pct: 95.0, temp_c: 2.0 },
+    { abbr: "OTL", lat: 46.17, elevation_m: 367.0, sun_min: 0.0, humidity_pct: 90.0, temp_c: 5.0 },
+  ];
+  const sim = applyFogSimulation(sample, 820.0);
+  assert.equal(sim[0].sun_min, 0.0);
+  assert.ok(sim[1].sun_min >= 9.0);
+  assert.equal(sim[2].sun_min, 10.0);
+  assert.equal(sample[0].sun_min, 8.0);
+});
+
+test("polyline decoding and duration formatting", () => {
+  assert.equal(fmtDuration(600), "10 Min");
+  assert.equal(fmtDuration(3600), "1h");
+  assert.equal(fmtDuration(5400), "1h 30m");
+  assert.deepEqual(decodePolyline("", 7), []);
+  const pts5 = decodePolyline("_p~iF~ps|U_ulLnnqC", 5);
+  assert.equal(pts5.length, 2);
+  assert.ok(Math.abs(pts5[0][0] - 38.5) < 0.001);
+  assert.ok(Math.abs(pts5[0][1] - -120.2) < 0.001);
+});
+
+test("parseMotisItinerary extracts SBB metadata and sanitizes START/END", () => {
+  const rawItin = {
+    startTime: "2026-12-11T09:07:00Z",
+    endTime: "2026-12-11T12:02:00Z",
+    duration: 10500,
+    legs: [
+      {
+        mode: "WALK",
+        from: { name: "START", lat: 47.69, lon: 8.63 },
+        to: { name: "Schaffhausen", track: "3", lat: 47.698, lon: 8.633 },
+        startTime: "2026-12-11T09:07:00Z",
+        endTime: "2026-12-11T09:17:00Z",
+        duration: 600,
+        distance: 750.4,
+      },
+      {
+        mode: "REGIONAL_RAIL",
+        routeShortName: "RE48",
+        headsign: "Zürich HB",
+        from: { name: "Schaffhausen", track: "3", lat: 47.698, lon: 8.633 },
+        to: { name: "Zürich HB", track: "6", lat: 47.378, lon: 8.54 },
+        startTime: "2026-12-11T09:17:00Z",
+        endTime: "2026-12-11T09:55:00Z",
+        duration: 2280,
+      },
+      {
+        mode: "WALK",
+        from: { name: "Zürich HB", track: "6", lat: 47.378, lon: 8.54 },
+        to: { name: "Zürich HB", track: "13", lat: 47.378, lon: 8.541 },
+        startTime: "2026-12-11T09:55:00Z",
+        endTime: "2026-12-11T10:02:00Z",
+        duration: 420,
+        distance: 340.0,
+      },
+      {
+        mode: "LONG_DISTANCE",
+        routeShortName: "IC2",
+        headsign: "Lugano",
+        from: { name: "Zürich HB", track: "13", lat: 47.378, lon: 8.541 },
+        to: { name: "Lugano", track: "2", lat: 46.005, lon: 8.947 },
+        startTime: "2026-12-11T10:05:00Z",
+        endTime: "2026-12-11T11:58:00Z",
+        duration: 6780,
+      },
+      {
+        mode: "WALK",
+        from: { name: "Lugano", track: "2", lat: 46.005, lon: 8.947 },
+        to: { name: "END", lat: 46.006, lon: 8.948 },
+        startTime: "2026-12-11T11:58:00Z",
+        endTime: "2026-12-11T12:02:00Z",
+        duration: 240,
+        distance: 276.0,
+      },
+    ],
+  };
+
+  const parsed = parseMotisItinerary(rawItin);
+  assert.equal(parsed.pre_walk_min, 10);
+  assert.equal(parsed.post_walk_min, 4);
+  assert.equal(parsed.transfers, 1);
+  assert.equal(parsed.first_transit.route, "RE48");
+  assert.equal(parsed.first_transit.from_track, "3");
+  assert.equal(parsed.first_transit.headsign, "Zürich HB");
+
+  const legs = parsed.legs;
+  assert.equal(legs[0].is_transfer, false);
+  assert.equal(legs[0].distance_m, 750);
+  assert.equal(legs[1].product_kind, "long_distance");
+  assert.equal(legs[1].from_track, "3");
+  assert.equal(legs[1].to_track, "6");
+  assert.equal(legs[2].is_transfer, true);
+  assert.equal(legs[3].product_kind, "long_distance");
+  assert.equal(legs[4].is_transfer, false);
+
+  assert.equal(parsed.pearl_segments.length, 5);
+  const ratioSum = parsed.pearl_segments.reduce((a, s) => a + s.ratio, 0);
+  assert.ok(Math.abs(ratioSum - 1.0) < 0.01);
+
+  const cleaned = sanitizeItineraryLabels(parsed, "Stahlgiesserei 3", "Lugano");
+  assert.equal(cleaned.legs[0].from, "Stahlgiesserei 3");
+  assert.equal(cleaned.legs[cleaned.legs.length - 1].to, "Lugano");
+});
+
+test("live geocoding returns Swiss addresses and ÖV stations", async () => {
+  const addrRes = await geocodeSuggestions("Bahnhofstrasse 1 Zürich");
+  assert.ok(addrRes.length > 0);
+  assert.ok(addrRes.some((r) => r.kind === "address"));
+  assert.ok(Math.abs(addrRes[0].lat - 47.37) < 0.05);
+
+  const stRes = await geocodeSuggestions("Schaffhausen");
+  assert.ok(stRes.length > 0);
+  assert.equal(stRes[0].name, "Schaffhausen");
+});
+
+test("live escape from Zürich HB and Schaffhausen with simulated fog", async () => {
+  const zrh = await findSunEscape({
+    lat: 47.37785,
+    lon: 8.54035,
+    label: "Zürich HB",
+    simulateFog: true,
+  });
+  assert.equal(zrh.status, "found");
+  assert.ok(zrh.best);
+  assert.ok(zrh.best.sun_min >= 5.0);
+  assert.ok(zrh.best.itinerary.legs.length > 0);
+  assert.ok(zrh.best.minutes_from_now < 165);
+  for (const leg of zrh.best.itinerary.legs) {
+    assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
+    assert.ok(!["START", "END"].includes(leg.to.toUpperCase()));
+  }
+
+  const sh = await findSunEscape({
+    lat: 47.69835,
+    lon: 8.63275,
+    label: "Schaffhausen",
+    simulateFog: true,
+  });
+  assert.equal(sh.status, "found");
+  assert.ok(sh.best);
+  assert.ok(sh.best.sun_min >= 5.0);
+  assert.ok(sh.best.itinerary.legs.length > 0);
+  for (const leg of sh.best.itinerary.legs) {
+    assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
+    assert.ok(!["START", "END"].includes(leg.to.toUpperCase()));
+  }
+});

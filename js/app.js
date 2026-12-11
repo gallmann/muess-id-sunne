@@ -1,4 +1,7 @@
-/* Frontend logic for Muess id Sunne (SBB Lyne minimal UI) */
+/* Frontend logic for Muess id Sunne (SBB Lyne minimal static UI) */
+
+import { findSunEscape } from "./sun_finder.js";
+import { geocodeSuggestions } from "./transit_router.js";
 
 const LOADING_QUIPS = [
   "Sueche s'nächste Loch im Hochnebel...",
@@ -155,24 +158,16 @@ async function runEscapeSearch({ lat, lon, label, forceSearch = false }) {
   startLoading(false);
 
   try {
-    const resp = await fetch("/api/escape", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        lat,
-        lon,
-        label: label || "",
-        force_search: forceSearch,
-        simulate_fog: state.simulateFog,
-      }),
+    const data = await findSunEscape({
+      lat,
+      lon,
+      label: label || "",
+      forceSearch,
+      simulateFog: state.simulateFog,
     });
-    const json = await resp.json();
-    if (!resp.ok || json.status !== "ok") {
-      throw new Error(json.message || "Öppis isch schief gloffe");
-    }
-    state.resultData = json.data;
-    state.selectedCandidateId = json.data.best ? json.data.best.id : null;
-    renderResults(json.data);
+    state.resultData = data;
+    state.selectedCandidateId = data.best ? data.best.id : null;
+    renderResults(data);
   } catch (err) {
     showView("results");
     els.resultsContent.innerHTML = `
@@ -658,9 +653,7 @@ function selectSuggestion(item) {
 }
 
 async function fetchGeocode(q) {
-  const resp = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
-  const json = await resp.json();
-  return json.suggestions || [];
+  return geocodeSuggestions(q, 7);
 }
 
 els.locationInput.addEventListener("input", () => {

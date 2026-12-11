@@ -1,0 +1,383 @@
+/**
+ * MeteoSwiss Open Data client, solar position calculator,
+ * fog ceiling estimator, and ~820 m Hochnebel simulator.
+ */
+
+import { GLOBAL_CACHE } from "./cache.js";
+
+const SMN_META_URL =
+  "https://data.geo.admin.ch/ch.meteoschweiz.ogd-smn/ogd-smn_meta_stations.csv";
+const VQHA80_URL =
+  "https://data.geo.admin.ch/ch.meteoschweiz.messwerte-aktuell/VQHA80.csv";
+
+const ZURICH_PARTS_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Zurich",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+const ZURICH_HHMM_FMT = new Intl.DateTimeFormat("de-CH", {
+  timeZone: "Europe/Zurich",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+async function fetchWithTimeout(url, timeoutMs = 12000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    // Plain GET with no custom headers so browsers perform a CORS simple request
+    const resp = await fetch(url, { signal: ctrl.signal });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status} fetching ${url}`);
+    }
+    return resp;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseFloatOrNull(val) {
+  if (val === undefined || val === null) return null;
+  const s = String(val).trim();
+  if (!s || s === "-") return null;
+  const num = Number(s);
+  return Number.isFinite(num) ? num : null;
+}
+
+function parseSemicolonCsv(text) {
+  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  if (!lines.length) return [];
+  const headers = lines[0].split(";").map((h) => h.trim());
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const ln = lines[i].trim();
+    if (!ln) continue;
+    const cols = ln.split(";");
+    const row = {};
+    for (let j = 0; j < headers.length; j++) {
+      row[headers[j]] = cols[j] !== undefined ? cols[j] : "";
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+function zurichParts(date) {
+  const parts = {};
+  for (const p of ZURICH_PARTS_FMT.formatToParts(date)) {
+    if (p.type !== "literal") parts[p.type] = Number(p.value);
+  }
+  return parts;
+}
+
+function formatZurichHHMM(date) {
+  return ZURICH_HHMM_FMT.format(date);
+}
+
+function parseObsTimestamp(tsStr) {
+  const s = (tsStr || "").trim();
+  if (s.length !== 12 || !/^\d{12}$/.test(s)) {
+    return { obsTsUtc: "", obsLocal: "" };
+  }
+  const y = Number(s.slice(0, 4));
+  const m = Number(s.slice(4, 6));
+  const d = Number(s.slice(6, 8));
+  const hh = Number(s.slice(8, 10));
+  const mm = Number(s.slice(10, 12));
+  const dt = new Date(Date.UTC(y, m - 1, d, hh, mm, 0));
+  return {
+    obsTsUtc: dt.toISOString().replace(".000Z", "Z"),
+    obsLocal: formatZurichHHMM(dt),
+  };
+}
+
+export async function fetchStationMetadata() {
+  const cached = GLOBAL_CACHE.get("meteoswiss", "smn_meta_v1", 86400 * 7);
+  if (cached) return cached;
+
+  const resp = await fetchWithTimeout(SMN_META_URL, 15000);
+  const buf = await resp.arrayBuffer();
+  // ogd-smn_meta_stations.csv is latin-1 (ISO-8859-1) encoded
+  const text = new TextDecoder("iso-8859-1").decode(buf);
+  const rows = parseSemicolonCsv(text);
+
+  const meta = {};
+  for (const row of rows) {
+    const abbr = (row.station_abbr || "").trim();
+    const lat = parseFloatOrNull(row.station_coordinates_wgs84_lat);
+    const lon = parseFloatOrNull(row.station_coordinates_wgs84_lon);
+    const elev = parseFloatOrNull(row.station_height_masl);
+    if (!abbr || lat === null || lon === null || elev === null) continue;
+    meta[abbr] = {
+      abbr,
+      name: (row.station_name || abbr).trim(),
+      canton: (row.station_canton || "").trim(),
+      elevation_m: elev,
+      lat,
+      lon,
+    };
+  }
+
+  if (Object.keys(meta).length > 0) {
+    GLOBAL_CACHE.set("meteoswiss", "smn_meta_v1", meta);
+  }
+  return meta;
+}
+
+export async function fetchLiveStations() {
+  const cached = GLOBAL_CACHE.get("meteoswiss", "live_stations_v1", 300);
+  if (cached) return cached;
+
+  const [meta, resp] = await Promise.all([
+    fetchStationMetadata(),
+    fetchWithTimeout(VQHA80_URL, 15000),
+  ]);
+  const text = await resp.text();
+  const rows = parseSemicolonCsv(text);
+
+  const stations = [];
+  for (const row of rows) {
+    const abbr = (row["Station/Location"] || "").trim();
+    const m = meta[abbr];
+    if (!m) continue;
+
+    const sunMin = parseFloatOrNull(row.sre000z0);
+    const radiationWm2 = parseFloatOrNull(row.gre000z0);
+    let tempC = parseFloatOrNull(row.tre200s0);
+    if (tempC === null) tempC = parseFloatOrNull(row.ta1tows0);
+    let humidityPct = parseFloatOrNull(row.ure200s0);
+    if (humidityPct === null) humidityPct = parseFloatOrNull(row.uretows0);
+    const precipMm = parseFloatOrNull(row.rre150z0);
+    let windKmh = parseFloatOrNull(row.fu3010z0);
+    if (windKmh === null) windKmh = parseFloatOrNull(row.fu3towz0);
+
+    const { obsTsUtc, obsLocal } = parseObsTimestamp(row.Date);
+    stations.push({
+      abbr,
+      name: m.name,
+      canton: m.canton,
+      elevation_m: m.elevation_m,
+      lat: m.lat,
+      lon: m.lon,
+      sun_min: sunMin,
+      radiation_wm2: radiationWm2,
+      temp_c: tempC,
+      humidity_pct: humidityPct,
+      precip_mm: precipMm,
+      wind_kmh: windKmh,
+      obs_ts_utc: obsTsUtc,
+      obs_local: obsLocal,
+    });
+  }
+
+  if (stations.length > 0) {
+    GLOBAL_CACHE.set("meteoswiss", "live_stations_v1", stations);
+  }
+  return stations;
+}
+
+function dayOfYearUtc(date) {
+  const start = Date.UTC(date.getUTCFullYear(), 0, 0);
+  const current = Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate()
+  );
+  return Math.floor((current - start) / 86400000);
+}
+
+export function solarElevationDeg(latDeg, lonDeg, date) {
+  const doy = dayOfYearUtc(date);
+  const hourUtc =
+    date.getUTCHours() +
+    date.getUTCMinutes() / 60.0 +
+    date.getUTCSeconds() / 3600.0;
+
+  const gamma = ((2.0 * Math.PI) / 365.0) * (doy - 1 + (hourUtc - 12.0) / 24.0);
+  const eqtime =
+    229.18 *
+    (0.000075 +
+      0.001868 * Math.cos(gamma) -
+      0.032077 * Math.sin(gamma) -
+      0.014615 * Math.cos(2 * gamma) -
+      0.040849 * Math.sin(2 * gamma));
+  const decl =
+    0.006918 -
+    0.399912 * Math.cos(gamma) +
+    0.070257 * Math.sin(gamma) -
+    0.006758 * Math.cos(2 * gamma) +
+    0.000907 * Math.sin(2 * gamma) -
+    0.002697 * Math.cos(3 * gamma) +
+    0.00148 * Math.sin(3 * gamma);
+
+  const timeOffset = eqtime + 4.0 * lonDeg;
+  const tst = hourUtc * 60.0 + timeOffset;
+  const haRad = ((tst / 4.0 - 180.0) * Math.PI) / 180.0;
+  const latRad = (latDeg * Math.PI) / 180.0;
+
+  let cosZenith =
+    Math.sin(latRad) * Math.sin(decl) +
+    Math.cos(latRad) * Math.cos(decl) * Math.cos(haRad);
+  cosZenith = Math.max(-1.0, Math.min(1.0, cosZenith));
+  const zenithDeg = (Math.acos(cosZenith) * 180.0) / Math.PI;
+  return 90.0 - zenithDeg;
+}
+
+function zurichMidnightDate(nowDate) {
+  const zp = zurichParts(nowDate);
+  const approxUtc = Date.UTC(zp.year, zp.month - 1, zp.day, zp.hour, zp.minute, 0);
+  const offsetMs = approxUtc - nowDate.getTime();
+  return new Date(Date.UTC(zp.year, zp.month - 1, zp.day, 0, 0, 0) - offsetMs);
+}
+
+export function getSolarStatus(lat = 47.38, lon = 8.54, nowDate = new Date()) {
+  const elevNow = solarElevationDeg(lat, lon, nowDate);
+  const elev45 = solarElevationDeg(
+    lat,
+    lon,
+    new Date(nowDate.getTime() + 45 * 60000)
+  );
+
+  const localMidnight = zurichMidnightDate(nowDate);
+  let sunriseDt = null;
+  let sunsetDt = null;
+  let prevElev = null;
+
+  for (let m = 0; m <= 24 * 60; m += 5) {
+    const cand = new Date(localMidnight.getTime() + m * 60000);
+    const candElev = solarElevationDeg(lat, lon, cand);
+    if (prevElev !== null) {
+      if (prevElev < -0.5 && candElev >= -0.5 && sunriseDt === null) {
+        sunriseDt = cand;
+      }
+      if (prevElev >= -0.5 && candElev < -0.5) {
+        sunsetDt = cand;
+      }
+    }
+    prevElev = candElev;
+  }
+
+  const minutesToSunset = sunsetDt
+    ? Math.round((sunsetDt.getTime() - nowDate.getTime()) / 60000)
+    : 0;
+
+  let nextSunrise = sunriseDt;
+  if (sunriseDt && nowDate > sunriseDt && elevNow < -1.0) {
+    const tomorrowMidnight = new Date(localMidnight.getTime() + 86400000);
+    let prevE = null;
+    for (let m = 4 * 60; m < 11 * 60; m += 5) {
+      const cand = new Date(tomorrowMidnight.getTime() + m * 60000);
+      const candE = solarElevationDeg(lat, lon, cand);
+      if (prevE !== null && prevE < -0.5 && candE >= -0.5) {
+        nextSunrise = cand;
+        break;
+      }
+      prevE = candE;
+    }
+  }
+
+  const isNight = elevNow < -1.0;
+  const tooCloseToSunset = !isNight && minutesToSunset < 25;
+
+  return {
+    elevation_deg: Math.round(elevNow * 10) / 10,
+    elevation_45m_deg: Math.round(elev45 * 10) / 10,
+    is_night: isNight,
+    too_close_to_sunset: tooCloseToSunset,
+    minutes_to_sunset: minutesToSunset,
+    sunset_local: sunsetDt ? formatZurichHHMM(sunsetDt) : "",
+    sunrise_local: nextSunrise ? formatZurichHHMM(nextSunrise) : "",
+  };
+}
+
+export function estimateFogCeiling(stations) {
+  const north = stations.filter(
+    (s) => s.lat >= 46.85 && s.sun_min !== null && s.sun_min !== undefined
+  );
+  const foggyLow = north.filter(
+    (s) =>
+      s.sun_min <= 1.0 &&
+      (s.humidity_pct === null || s.humidity_pct === undefined || s.humidity_pct >= 80.0) &&
+      (s.precip_mm === null || s.precip_mm === undefined || s.precip_mm < 0.2)
+  );
+  const sunnyHigh = north.filter((s) => s.sun_min >= 5.0);
+
+  if (foggyLow.length < 3 || sunnyHigh.length < 2) {
+    return {
+      detected: false,
+      ceiling_m: null,
+      foggy_count: foggyLow.length,
+      sunny_high_count: sunnyHigh.length,
+    };
+  }
+
+  const sunnyElevs = sunnyHigh.map((s) => s.elevation_m).sort((a, b) => a - b);
+  const minSunnyElev = sunnyElevs[0];
+  const foggyBelowSunny = foggyLow
+    .filter((s) => s.elevation_m < minSunnyElev + 100)
+    .map((s) => s.elevation_m);
+
+  if (!foggyBelowSunny.length || minSunnyElev < 550) {
+    return {
+      detected: false,
+      ceiling_m: null,
+      foggy_count: foggyLow.length,
+      sunny_high_count: sunnyHigh.length,
+    };
+  }
+
+  const maxFoggyElev = Math.max(...foggyBelowSunny);
+  if (minSunnyElev <= maxFoggyElev - 150) {
+    return {
+      detected: false,
+      ceiling_m: null,
+      foggy_count: foggyLow.length,
+      sunny_high_count: sunnyHigh.length,
+    };
+  }
+
+  const rawCeiling = (maxFoggyElev + minSunnyElev) * 0.5;
+  const ceilingM = Math.round(rawCeiling / 50.0) * 50;
+  return {
+    detected: true,
+    ceiling_m: ceilingM,
+    foggy_count: foggyLow.length,
+    sunny_high_count: sunnyHigh.length,
+  };
+}
+
+export function applyFogSimulation(stations, ceilingM = 820.0) {
+  return stations.map((orig) => {
+    const stn = { ...orig };
+    const elev = stn.elevation_m;
+    if (stn.lat >= 46.75) {
+      if (elev < ceilingM) {
+        stn.sun_min = 0.0;
+        stn.radiation_wm2 = 18.0;
+        stn.humidity_pct = 96.0;
+        stn.temp_c = 2.1;
+        stn.precip_mm = 0.0;
+      } else {
+        stn.sun_min = elev >= 1000 ? 10.0 : 9.0;
+        stn.radiation_wm2 = 245.0;
+        stn.humidity_pct = 46.0;
+        stn.temp_c = Math.round((7.5 - Math.max(0.0, elev - 900.0) * 0.004) * 10) / 10;
+        stn.precip_mm = 0.0;
+      }
+    } else {
+      stn.sun_min = 10.0;
+      stn.radiation_wm2 = 260.0;
+      stn.humidity_pct = 42.0;
+      stn.temp_c = 10.5;
+      stn.precip_mm = 0.0;
+    }
+    return stn;
+  });
+}
