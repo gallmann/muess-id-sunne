@@ -520,6 +520,20 @@ export const CURATED_SPOTS = [
     "vibe": "Uf 1105m mit PostAuto – Blick über s'Rhiintal und de Bodesee."
   },
   {
+    "id": "seewis",
+    "name": "Seewis im Prättigau",
+    "canton": "GR",
+    "region": "north",
+    "elevation_m": 950,
+    "lat": 46.9905,
+    "lon": 9.6394,
+    "sbb_station": "Seewis Dorf, Bühelstrasse",
+    "smn_station": null,
+    "ticket_type": "ga",
+    "ticket_label": "GA inkl.",
+    "vibe": "Sunnigi Prättigauer Terrasse uf 950m – ideal für en Kafi bi de Gallmanns."
+  },
+  {
     "id": "locarno",
     "name": "Locarno / Monti",
     "canton": "TI",
