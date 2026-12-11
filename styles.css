@@ -64,7 +64,7 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 14px;
   min-height: 70dvh;
   text-align: center;
 }
@@ -99,33 +99,6 @@ body {
 
 .hero-cta-icon {
   flex-shrink: 0;
-}
-
-.hero-cta-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px 22px;
-  max-width: 92vw;
-  border: 1px solid var(--sbb-silver);
-  border-radius: 999px;
-  background: var(--sbb-white);
-  color: var(--sbb-charcoal);
-  font-family: inherit;
-  font-size: clamp(0.88rem, 2.2vw, 0.96rem);
-  font-weight: 600;
-  line-height: 1.25;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
-}
-
-.hero-cta-secondary:hover {
-  border-color: var(--sbb-charcoal);
-  background: var(--sbb-milk);
-}
-
-.hero-cta-secondary:active {
-  transform: scale(0.985);
 }
 
 /* --- 2. Loading View --- */
