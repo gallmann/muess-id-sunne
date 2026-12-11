@@ -312,9 +312,15 @@ function renderConnectionCard(cand, isHero) {
   const extraTag = cand.ticket_type === "extra" ? `<span class="conn-ticket-tag">Bergbahn Extra</span>` : "";
 
   const fc = cand.arrival_forecast;
+  const weatherLabel =
+    fc && fc.trend === "clearing"
+      ? `Prognose ~${escapeHtml(fc.sun_pct)}%${tempTxt}`
+      : `${Math.round(cand.sun_min)}/10${tempTxt}`;
   const forecastHtml = fc
     ? fc.trend === "fading"
       ? `<div class="conn-forecast-warn">Bi Akunft (${escapeHtml(itin.arr_time)}): zieht vermuetlich zue (${escapeHtml(fc.sun_min_h)} Min/h)</div>`
+      : fc.trend === "clearing"
+      ? `<div class="conn-forecast-clearing">Jetzt na grau (${Math.round(cand.sun_min)}/10) · söll bis Akunft (${escapeHtml(itin.arr_time)}) ufmache</div>`
       : `<div class="conn-forecast-ok">${escapeHtml(fc.label)} · Bi Akunft (${escapeHtml(itin.arr_time)}) ~${escapeHtml(fc.sun_pct)}% Sunne</div>`
     : "";
 
@@ -353,7 +359,7 @@ function renderConnectionCard(cand, isHero) {
         </div>
         <div class="conn-weather">
           ${ICONS.sun}
-          <span>${Math.round(cand.sun_min)}/10${tempTxt}</span>
+          <span>${weatherLabel}</span>
         </div>
       </div>
       ${vibe}

@@ -193,7 +193,14 @@ function scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling) {
 
 const SKIP_DYNAMIC_SMN = new Set(["LEI", "BEZ", "GOE", "MUB", "PSI"]);
 
-function buildCandidates(originLat, originLon, stations, fogCeiling) {
+function buildCandidates(
+  originLat,
+  originLon,
+  stations,
+  fogCeiling,
+  curatedForecastById = null,
+  nowEpoch = Date.now() / 1000.0
+) {
   const stationsByAbbr = Object.create(null);
   for (const s of stations) stationsByAbbr[s.abbr] = s;
   const validStations = stations.filter(
@@ -204,8 +211,29 @@ function buildCandidates(originLat, originLon, stations, fogCeiling) {
   for (const spot of CURATED_SPOTS) {
     const scored = scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling);
     if (scored) {
-      scored.straight_km =
+      const straightKm =
         Math.round(distKm([originLat, originLon], [scored.lat, scored.lon]) * 10) / 10;
+      scored.straight_km = straightKm;
+
+      const rawFc = curatedForecastById ? curatedForecastById.get(spot.id) : null;
+      const estTravelSec = Math.max(
+        1500,
+        Math.min(12600, Math.round((straightKm / 40.0) * 3600 + 900))
+      );
+      const preFc = rawFc
+        ? evaluateArrivalForecast(rawFc, nowEpoch + estTravelSec)
+        : null;
+      const isClearing = Boolean(
+        scored.effective_sun < 5.0 &&
+          preFc &&
+          preFc.sun_min_h >= 35 &&
+          preFc.precip_mm < 0.2
+      );
+      scored.is_forecast_clearing = isClearing;
+      scored.pre_arrival_forecast = preFc;
+      scored.pool_sun = isClearing
+        ? Math.max(scored.effective_sun, Math.round(((preFc.sun_min_h / 60) * 10 * 0.85) * 10) / 10)
+        : scored.effective_sun;
       candidates.push(scored);
     }
   }
@@ -246,6 +274,9 @@ function buildCandidates(originLat, originLon, stations, fogCeiling) {
       weather_source: "live_station",
       weather_source_label: `Live-Mässig ${s.name}`,
       is_dynamic_smn: true,
+      is_forecast_clearing: false,
+      pre_arrival_forecast: null,
+      pool_sun: Math.round(Number(s.sun_min) * 10) / 10,
       straight_km:
         Math.round(distKm([originLat, originLon], [s.lat, s.lon]) * 10) / 10,
     });
@@ -393,7 +424,54 @@ async function routeBatch(
   return results;
 }
 
-async function attachArrivalForecasts(routed, simulateFog, nowEpoch) {
+export function applyArrivalForecastAdjustment(cand, fc) {
+  if (cand.is_forecast_clearing) {
+    if (!fc || fc.sun_min_h < 25 || fc.precip_mm >= 0.3) {
+      return {
+        ...cand,
+        arrival_forecast: fc || null,
+        drop_clearing: true,
+      };
+    }
+    return {
+      ...cand,
+      rank_score: Math.round((cand.rank_score + 12) * 100) / 100,
+      arrival_forecast: {
+        ...fc,
+        trend: "clearing",
+        label: "Söll bis Akunft ufmache",
+      },
+      drop_clearing: false,
+    };
+  }
+
+  if (!fc) {
+    return { ...cand, arrival_forecast: null, drop_clearing: false };
+  }
+
+  let penalty = 0;
+  if (fc.trend === "fading") {
+    penalty = fc.precip_mm >= 0.3 ? 75 : 45;
+  } else if (fc.trend === "partly") {
+    penalty = 10;
+  } else if (fc.trend === "sunny" && fc.sun_min_h >= 45) {
+    penalty = -5;
+  }
+
+  return {
+    ...cand,
+    rank_score: Math.round((cand.rank_score + penalty) * 100) / 100,
+    arrival_forecast: fc,
+    drop_clearing: false,
+  };
+}
+
+async function attachArrivalForecasts(
+  routed,
+  simulateFog,
+  nowEpoch,
+  curatedForecastById = null
+) {
   if (!routed || !routed.length) return routed;
 
   if (simulateFog) {
@@ -410,37 +488,42 @@ async function attachArrivalForecasts(routed, simulateFog, nowEpoch) {
     }));
   }
 
-  const forecasts = await fetchIconChForecastBatch(
-    routed.map((r) => ({ lat: r.lat, lon: r.lon }))
-  );
+  const rawByIdx = new Array(routed.length).fill(null);
+  const missingIndices = [];
+  for (let i = 0; i < routed.length; i++) {
+    const r = routed[i];
+    const cachedFc = curatedForecastById ? curatedForecastById.get(r.id) : null;
+    if (cachedFc) {
+      rawByIdx[i] = cachedFc;
+    } else {
+      missingIndices.push(i);
+    }
+  }
 
-  const updated = routed.map((res, idx) => {
+  if (missingIndices.length) {
+    const fetched = await fetchIconChForecastBatch(
+      missingIndices.map((i) => ({ lat: routed[i].lat, lon: routed[i].lon }))
+    );
+    missingIndices.forEach((origIdx, k) => {
+      rawByIdx[origIdx] = fetched[k] || null;
+    });
+  }
+
+  const adjusted = routed.map((res, idx) => {
     const arrEp =
       (res.itinerary && res.itinerary.end_epoch) ||
       nowEpoch + ((res.itinerary && res.itinerary.duration_s) || 0);
-    const fc = evaluateArrivalForecast(forecasts[idx], arrEp);
-    if (!fc) return { ...res, arrival_forecast: null };
-
-    let penalty = 0;
-    if (fc.trend === "fading") {
-      penalty = fc.precip_mm >= 0.3 ? 75 : 45;
-    } else if (fc.trend === "partly") {
-      penalty = 10;
-    } else if (fc.trend === "sunny" && fc.sun_min_h >= 45) {
-      penalty = -5;
-    }
-
-    return {
-      ...res,
-      rank_score: Math.round((res.rank_score + penalty) * 100) / 100,
-      arrival_forecast: fc,
-    };
+    const fc = evaluateArrivalForecast(rawByIdx[idx], arrEp);
+    return applyArrivalForecastAdjustment(res, fc);
   });
 
-  updated.sort(
+  const kept = adjusted.filter((r) => !r.drop_clearing);
+  const finalPool = kept.length ? kept : adjusted;
+
+  finalPool.sort(
     (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
   );
-  return updated;
+  return finalPool;
 }
 
 export async function findSunEscape({
@@ -450,10 +533,20 @@ export async function findSunEscape({
   forceSearch = false,
   simulateFog = false,
 }) {
-  const [rev, rawStations] = await Promise.all([
+  const [rev, rawStations, curatedForecasts] = await Promise.all([
     reverseGeocode(lat, lon),
     fetchLiveStations(),
+    simulateFog ? Promise.resolve([]) : fetchIconChForecastBatch(CURATED_SPOTS),
   ]);
+
+  const curatedForecastById = new Map();
+  if (!simulateFog && curatedForecasts.length === CURATED_SPOTS.length) {
+    for (let i = 0; i < CURATED_SPOTS.length; i++) {
+      if (curatedForecasts[i]) {
+        curatedForecastById.set(CURATED_SPOTS[i].id, curatedForecasts[i]);
+      }
+    }
+  }
 
   const originStation =
     rev.station_name || `${lat.toFixed(4)},${lon.toFixed(4)}`;
@@ -511,20 +604,27 @@ export async function findSunEscape({
     };
   }
 
-  const candidates = buildCandidates(lat, lon, stations, fogCeiling);
   const nowEpoch = Date.now() / 1000.0;
+  const candidates = buildCandidates(
+    lat,
+    lon,
+    stations,
+    fogCeiling,
+    curatedForecastById,
+    nowEpoch
+  );
   const MIN_OPTIONS = 4;
 
   const sunnyPool = candidates.filter(
-    (c) => c.effective_sun >= 5.0 && c.precip_mm < 0.2
+    (c) => (c.effective_sun >= 5.0 && c.precip_mm < 0.2) || c.is_forecast_clearing
   );
   const northPool = sunnyPool
     .filter((c) => c.region === "north" || c.straight_km <= 95.0)
     .sort(
       (a, b) =>
         a.straight_km -
-        a.effective_sun * 2.5 -
-        (b.straight_km - b.effective_sun * 2.5)
+        a.pool_sun * 2.5 -
+        (b.straight_km - b.pool_sun * 2.5)
     );
 
   const seenIds = new Set();
@@ -563,8 +663,8 @@ export async function findSunEscape({
       .sort(
         (a, b) =>
           a.straight_km -
-          a.effective_sun * 4.0 -
-          (b.straight_km - b.effective_sun * 4.0)
+          a.pool_sun * 4.0 -
+          (b.straight_km - b.pool_sun * 4.0)
       );
     const natRoutes = await tryStage(nationalPool.slice(0, 8), null);
     routed = routed.concat(natRoutes);
@@ -603,25 +703,38 @@ export async function findSunEscape({
     };
   }
 
-  routed = await attachArrivalForecasts(routed, simulateFog, nowEpoch);
+  routed = await attachArrivalForecasts(
+    routed,
+    simulateFog,
+    nowEpoch,
+    curatedForecastById
+  );
 
-  // If all regional options are forecast to fade by arrival and national wasn't checked yet, pull national sunny spots too
+  // If all regional options are forecast to fade (or clearing spots were dropped below MIN_OPTIONS), pull national sunny spots too
   if (
     hadRegional &&
     !ranNational &&
-    routed.every((r) => r.arrival_forecast && r.arrival_forecast.trend === "fading")
+    (routed.length < MIN_OPTIONS ||
+      routed.every(
+        (r) => r.arrival_forecast && r.arrival_forecast.trend === "fading"
+      ))
   ) {
     const nationalPool = sunnyPool
       .filter((c) => !seenIds.has(c.id))
       .sort(
         (a, b) =>
           a.straight_km -
-          a.effective_sun * 4.0 -
-          (b.straight_km - b.effective_sun * 4.0)
+          a.pool_sun * 4.0 -
+          (b.straight_km - b.pool_sun * 4.0)
       );
     const natRoutes = await tryStage(nationalPool.slice(0, 8), null);
     if (natRoutes.length) {
-      const natWithFc = await attachArrivalForecasts(natRoutes, simulateFog, nowEpoch);
+      const natWithFc = await attachArrivalForecasts(
+        natRoutes,
+        simulateFog,
+        nowEpoch,
+        curatedForecastById
+      );
       routed = routed.concat(natWithFc).sort(
         (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
       );

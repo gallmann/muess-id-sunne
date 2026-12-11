@@ -540,6 +540,14 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.conn-forecast-clearing {
+  margin-top: 4px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--sbb-iron);
+  font-variant-numeric: tabular-nums;
+}
+
 .sun-svg {
   color: var(--sbb-sun);
   flex-shrink: 0;

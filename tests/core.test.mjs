@@ -8,7 +8,11 @@ import {
   fetchIconChForecastBatch,
   getSolarStatus,
 } from "../js/meteoswiss.js";
-import { findSunEscape, sanitizeItineraryLabels } from "../js/sun_finder.js";
+import {
+  applyArrivalForecastAdjustment,
+  findSunEscape,
+  sanitizeItineraryLabels,
+} from "../js/sun_finder.js";
 import {
   buildSbbAppLink,
   buildSbbLink,
@@ -215,6 +219,29 @@ test("evaluateArrivalForecast classifies sunny, partly, and fading trends", () =
   const fadingByRain = evaluateArrivalForecast(fcRain, baseEpoch);
   assert.equal(fadingByRain.trend, "fading");
   assert.equal(fadingByRain.precip_mm, 0.5);
+});
+
+test("applyArrivalForecastAdjustment handicaps and filters clearing spots", () => {
+  const nearbyClearing = { id: "rigi", rank_score: 50, is_forecast_clearing: true };
+  const equallyFastLive = { id: "uetli", rank_score: 50, is_forecast_clearing: false };
+  const farawayLive = { id: "lugano", rank_score: 140, is_forecast_clearing: false };
+
+  const strongSun = { sun_min_h: 50, sun_pct: 83, cloud_pct: 10, precip_mm: 0, trend: "sunny", label: "Blibt sunnig" };
+  const weakSun = { sun_min_h: 10, sun_pct: 17, cloud_pct: 85, precip_mm: 0, trend: "fading", label: "Zieht bis Akunft zue" };
+  const rainy = { sun_min_h: 35, sun_pct: 58, cloud_pct: 70, precip_mm: 0.5, trend: "fading", label: "Zieht bis Akunft zue" };
+
+  const adjClearing = applyArrivalForecastAdjustment(nearbyClearing, strongSun);
+  const adjLiveFast = applyArrivalForecastAdjustment(equallyFastLive, strongSun);
+  const adjLiveFar = applyArrivalForecastAdjustment(farawayLive, strongSun);
+
+  assert.equal(adjClearing.drop_clearing, false);
+  assert.equal(adjClearing.arrival_forecast.trend, "clearing");
+  assert.equal(adjClearing.rank_score, 62); // +12 min confidence handicap
+  assert.ok(adjLiveFast.rank_score < adjClearing.rank_score);
+  assert.ok(adjClearing.rank_score < adjLiveFar.rank_score);
+
+  assert.equal(applyArrivalForecastAdjustment(nearbyClearing, weakSun).drop_clearing, true);
+  assert.equal(applyArrivalForecastAdjustment(nearbyClearing, rainy).drop_clearing, true);
 });
 
 test("live ICON-CH forecast batch returns hourly sunshine for Zürich and Lugano", async () => {
