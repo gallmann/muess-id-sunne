@@ -230,11 +230,21 @@ export function solarElevationDeg(latDeg, lonDeg, date) {
   return 90.0 - zenithDeg;
 }
 
+export function zurichDateTimeToUtc(year, month, day, hour = 0, minute = 0) {
+  const targetWallMs = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const zp1 = zurichParts(new Date(targetWallMs));
+  const offset1Ms =
+    Date.UTC(zp1.year, zp1.month - 1, zp1.day, zp1.hour, zp1.minute, 0) - targetWallMs;
+  const guessUtcMs = targetWallMs - offset1Ms;
+  const zp2 = zurichParts(new Date(guessUtcMs));
+  const offset2Ms =
+    Date.UTC(zp2.year, zp2.month - 1, zp2.day, zp2.hour, zp2.minute, 0) - guessUtcMs;
+  return new Date(targetWallMs - offset2Ms);
+}
+
 function zurichMidnightDate(nowDate) {
   const zp = zurichParts(nowDate);
-  const approxUtc = Date.UTC(zp.year, zp.month - 1, zp.day, zp.hour, zp.minute, 0);
-  const offsetMs = approxUtc - nowDate.getTime();
-  return new Date(Date.UTC(zp.year, zp.month - 1, zp.day, 0, 0, 0) - offsetMs);
+  return zurichDateTimeToUtc(zp.year, zp.month, zp.day, 0, 0);
 }
 
 export function getSolarStatus(lat = 47.38, lon = 8.54, nowDate = new Date()) {
@@ -269,7 +279,7 @@ export function getSolarStatus(lat = 47.38, lon = 8.54, nowDate = new Date()) {
     : 0;
 
   let nextSunrise = sunriseDt;
-  if (sunriseDt && nowDate > sunriseDt && elevNow < -1.0) {
+  if (sunriseDt && nowDate > sunriseDt && (elevNow < -1.0 || minutesToSunset < 25)) {
     const tomorrowMidnight = new Date(localMidnight.getTime() + 86400000);
     let prevE = null;
     for (let m = 4 * 60; m < 11 * 60; m += 5) {
@@ -285,6 +295,7 @@ export function getSolarStatus(lat = 47.38, lon = 8.54, nowDate = new Date()) {
 
   const isNight = elevNow < -1.0;
   const tooCloseToSunset = !isNight && minutesToSunset < 25;
+  const nextDayIsToday = Boolean(isNight && sunriseDt && nowDate < sunriseDt);
 
   return {
     elevation_deg: Math.round(elevNow * 10) / 10,
@@ -294,6 +305,52 @@ export function getSolarStatus(lat = 47.38, lon = 8.54, nowDate = new Date()) {
     minutes_to_sunset: minutesToSunset,
     sunset_local: sunsetDt ? formatZurichHHMM(sunsetDt) : "",
     sunrise_local: nextSunrise ? formatZurichHHMM(nextSunrise) : "",
+    sunset_epoch: sunsetDt ? Math.round(sunsetDt.getTime() / 1000) : null,
+    next_sunrise_epoch: nextSunrise ? Math.round(nextSunrise.getTime() / 1000) : null,
+    next_day_is_today: nextDayIsToday,
+  };
+}
+
+const ZURICH_DAY_LABEL_FMT = new Intl.DateTimeFormat("de-CH", {
+  timeZone: "Europe/Zurich",
+  weekday: "short",
+  day: "2-digit",
+  month: "2-digit",
+});
+
+export function getNextDayDepartureInfo(
+  lat = 47.38,
+  lon = 8.54,
+  departureHour = 9,
+  nowDate = new Date()
+) {
+  const solar = getSolarStatus(lat, lon, nowDate);
+  const zp = zurichParts(nowDate);
+  const addDays = solar.next_day_is_today ? 0 : 1;
+  const targetCal = new Date(Date.UTC(zp.year, zp.month - 1, zp.day + addDays));
+  const year = targetCal.getUTCFullYear();
+  const month = targetCal.getUTCMonth() + 1;
+  const day = targetCal.getUTCDate();
+  const date = zurichDateTimeToUtc(year, month, day, departureHour, 0);
+  const ymd = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+  const parts = {};
+  for (const p of ZURICH_DAY_LABEL_FMT.formatToParts(date)) {
+    if (p.type !== "literal") parts[p.type] = p.value;
+  }
+  const weekday = (parts.weekday || "").replace(/\.$/, "");
+  const dd = parts.day || String(day).padStart(2, "0");
+  const mm = parts.month || String(month).padStart(2, "0");
+  const label = weekday ? `${weekday}, ${dd}.${mm}.` : `${dd}.${mm}.`;
+
+  return {
+    date,
+    epoch: Math.round(date.getTime() / 1000),
+    ymd,
+    label,
+    is_today: solar.next_day_is_today,
+    departure_hour: departureHour,
+    departure_local: `${String(departureHour).padStart(2, "0")}:00`,
   };
 }
 
@@ -398,6 +455,7 @@ function parseOpenMeteoItem(item) {
   const rawSun = h.sunshine_duration || [];
   const rawCloud = h.cloud_cover || [];
   const rawPrecip = h.precipitation || [];
+  const rawTemp = h.temperature_2m || [];
 
   if (!rawTimes.length) return null;
 
@@ -405,6 +463,7 @@ function parseOpenMeteoItem(item) {
   const sun_min_h = [];
   const cloud_pct = [];
   const precip_mm = [];
+  const temp_c = [];
 
   for (let i = 0; i < rawTimes.length; i++) {
     const ep = parseUtcHourEpoch(rawTimes[i]);
@@ -413,12 +472,16 @@ function parseOpenMeteoItem(item) {
     sun_min_h.push(Math.max(0, Math.min(60, Math.round((Number(rawSun[i]) || 0) / 60))));
     cloud_pct.push(Math.max(0, Math.min(100, Math.round(Number(rawCloud[i]) || 0))));
     precip_mm.push(Math.round((Number(rawPrecip[i]) || 0) * 10) / 10);
+    const tVal = parseFloatOrNull(rawTemp[i]);
+    temp_c.push(tVal !== null ? Math.round(tVal * 10) / 10 : null);
   }
 
-  return times_epoch.length ? { times_epoch, sun_min_h, cloud_pct, precip_mm } : null;
+  return times_epoch.length
+    ? { times_epoch, sun_min_h, cloud_pct, precip_mm, temp_c }
+    : null;
 }
 
-export async function fetchIconChForecastBatch(points) {
+export async function fetchIconChForecastBatch(points, { forecastHours = 10 } = {}) {
   if (!points || !points.length) return [];
 
   const hourBucket = new Date().toISOString().slice(0, 13);
@@ -428,7 +491,7 @@ export async function fetchIconChForecastBatch(points) {
 
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
-    const key = `${Number(p.lat).toFixed(2)},${Number(p.lon).toFixed(2)}@${hourBucket}`;
+    const key = `v2:${Number(p.lat).toFixed(2)},${Number(p.lon).toFixed(2)}@${hourBucket}:h${forecastHours}`;
     const cached = GLOBAL_CACHE.get("icon_ch", key, 1800);
     if (cached !== null) {
       results[i] = cached;
@@ -445,10 +508,10 @@ export async function fetchIconChForecastBatch(points) {
     const lons = uncachedIndices.map((i) => Number(points[i].lon).toFixed(4)).join(",");
     const url =
       `${OPEN_METEO_BASE}?latitude=${lats}&longitude=${lons}` +
-      `&hourly=sunshine_duration,cloud_cover,cloud_cover_low,precipitation` +
-      `&models=meteoswiss_icon_seamless&forecast_hours=10&timezone=UTC`;
+      `&hourly=sunshine_duration,cloud_cover,precipitation,temperature_2m` +
+      `&models=meteoswiss_icon_seamless&forecast_hours=${forecastHours}&timezone=UTC`;
 
-    const resp = await fetchWithTimeout(url, 8000);
+    const resp = await fetchWithTimeout(url, forecastHours > 10 ? 15000 : 8000);
     const data = await resp.json();
     const list = Array.isArray(data) ? data : [data];
 
@@ -503,6 +566,14 @@ export function evaluateArrivalForecast(forecast, arrivalEpochSec) {
     indices.reduce((acc, idx) => acc + (cloud_pct[idx] ?? 0), 0) / indices.length
   );
   const maxPrecip = Math.max(...indices.map((idx) => precip_mm[idx] ?? 0));
+  const rawTemps = Array.isArray(forecast.temp_c)
+    ? indices
+        .map((idx) => forecast.temp_c[idx])
+        .filter((v) => v !== null && v !== undefined && Number.isFinite(v))
+    : [];
+  const avgTemp = rawTemps.length
+    ? Math.round((rawTemps.reduce((a, b) => a + b, 0) / rawTemps.length) * 10) / 10
+    : null;
 
   let trend = "sunny";
   let label = "Blibt sunnig";
@@ -519,6 +590,7 @@ export function evaluateArrivalForecast(forecast, arrivalEpochSec) {
     sun_pct: sunPct,
     cloud_pct: avgCloud,
     precip_mm: Math.round(maxPrecip * 10) / 10,
+    temp_c: avgTemp,
     trend,
     label,
   };

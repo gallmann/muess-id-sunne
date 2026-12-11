@@ -8,6 +8,7 @@ import {
   evaluateArrivalForecast,
   fetchIconChForecastBatch,
   fetchLiveStations,
+  getNextDayDepartureInfo,
   getSolarStatus,
 } from "./meteoswiss.js";
 import { CURATED_SPOTS } from "./spots.js";
@@ -285,6 +286,84 @@ function buildCandidates(
   return candidates;
 }
 
+function buildForecastCandidates(
+  originLat,
+  originLon,
+  curatedForecastById,
+  refEpoch
+) {
+  const candidates = [];
+  for (const spot of CURATED_SPOTS) {
+    const rawFc = curatedForecastById ? curatedForecastById.get(spot.id) : null;
+    if (!rawFc) continue;
+
+    const straightKm =
+      Math.round(distKm([originLat, originLon], [spot.lat, spot.lon]) * 10) / 10;
+    const estTravelSec = Math.max(
+      1500,
+      Math.min(12600, Math.round((straightKm / 40.0) * 3600 + 900))
+    );
+    const preFc = evaluateArrivalForecast(rawFc, refEpoch + estTravelSec);
+    if (!preFc) continue;
+
+    const sun10 = Math.round(((preFc.sun_min_h / 60) * 10) * 10) / 10;
+    candidates.push({
+      id: spot.id,
+      name: spot.name,
+      canton: spot.canton,
+      region: spot.region,
+      elevation_m: Math.round(spot.elevation_m),
+      lat: spot.lat,
+      lon: spot.lon,
+      sbb_station: spot.sbb_station,
+      ticket_type: spot.ticket_type,
+      ticket_label: spot.ticket_label,
+      vibe: spot.vibe,
+      sun_min: sun10,
+      effective_sun: sun10,
+      pool_sun: sun10,
+      temp_c: preFc.temp_c,
+      humidity_pct: null,
+      precip_mm: preFc.precip_mm,
+      weather_source: "icon_ch_forecast",
+      weather_source_label: "ICON-CH Prognose",
+      is_dynamic_smn: false,
+      is_forecast_clearing: false,
+      is_forecast_only: true,
+      pre_arrival_forecast: preFc,
+      straight_km: straightKm,
+    });
+  }
+  return candidates;
+}
+
+function buildForecastMapStations(curatedForecastById, mapEpoch) {
+  const out = [];
+  for (const spot of CURATED_SPOTS) {
+    const rawFc = curatedForecastById ? curatedForecastById.get(spot.id) : null;
+    if (!rawFc) continue;
+    const fc = evaluateArrivalForecast(rawFc, mapEpoch);
+    if (!fc) continue;
+    const sun10 = Math.round(((fc.sun_min_h / 60) * 10) * 10) / 10;
+    out.push({
+      abbr: spot.id,
+      name: spot.name,
+      canton: spot.canton,
+      elevation_m: Math.round(spot.elevation_m),
+      lat: Math.round(spot.lat * 1e5) / 1e5,
+      lon: Math.round(spot.lon * 1e5) / 1e5,
+      sun_min: sun10,
+      sun_pct: fc.sun_pct,
+      temp_c: fc.temp_c,
+      humidity_pct: null,
+      precip_mm: fc.precip_mm,
+      obs_local: "",
+      is_forecast: true,
+    });
+  }
+  return out;
+}
+
 export function sanitizeItineraryLabels(itin, originLabel, destLabel) {
   const out = { ...itin };
   out.legs = (itin.legs || []).map((leg) => {
@@ -316,7 +395,8 @@ async function routeCandidate(
   originLon,
   originStation,
   originLabel,
-  nowEpoch
+  refEpoch,
+  departureEpoch = null
 ) {
   let targetLat = cand.lat;
   let targetLon = cand.lon;
@@ -335,16 +415,17 @@ async function routeCandidate(
     sbbDestName: sbbDest,
     frStationName: originStation,
     maxWalkS: 2400,
+    departureEpoch,
   });
   if (!itin) return null;
 
   itin = sanitizeItineraryLabels(itin, originLabel, cand.name);
 
-  const endEp = itin.end_epoch || nowEpoch + itin.duration_s;
-  const minutesFromNow = Math.max(1, Math.round((endEp - nowEpoch) / 60.0));
+  const endEp = itin.end_epoch || refEpoch + itin.duration_s;
+  const minutesFromNow = Math.max(1, Math.round((endEp - refEpoch) / 60.0));
   const waitMin = Math.max(
     0,
-    Math.round(((itin.start_epoch || nowEpoch) - nowEpoch) / 60.0)
+    Math.round(((itin.start_epoch || refEpoch) - refEpoch) / 60.0)
   );
   const rankScore =
     minutesFromNow - cand.effective_sun * 1.2 + itin.transfers * 3.0;
@@ -394,8 +475,10 @@ async function routeBatch(
   originLon,
   originStation,
   originLabel,
-  nowEpoch,
-  maxMinutesFromNow = null
+  refEpoch,
+  maxMinutesFromNow = null,
+  departureEpoch = null,
+  maxArrivalEpoch = null
 ) {
   if (!pool.length) return [];
   const raw = await runWithConcurrency(pool, 3, (cand) =>
@@ -405,7 +488,8 @@ async function routeBatch(
       originLon,
       originStation,
       originLabel,
-      nowEpoch
+      refEpoch,
+      departureEpoch
     )
   );
   const results = raw.filter((res) => {
@@ -413,6 +497,14 @@ async function routeBatch(
     if (
       maxMinutesFromNow !== null &&
       res.minutes_from_now > maxMinutesFromNow
+    ) {
+      return false;
+    }
+    if (
+      maxArrivalEpoch !== null &&
+      res.itinerary &&
+      res.itinerary.end_epoch &&
+      res.itinerary.end_epoch > maxArrivalEpoch
     ) {
       return false;
     }
@@ -425,6 +517,37 @@ async function routeBatch(
 }
 
 export function applyArrivalForecastAdjustment(cand, fc) {
+  if (cand.is_forecast_only) {
+    if (!fc) {
+      return { ...cand, arrival_forecast: null, drop_clearing: false };
+    }
+    const exactSun10 = Math.round(((fc.sun_min_h / 60) * 10) * 10) / 10;
+    const transfers = (cand.itinerary && cand.itinerary.transfers) || 0;
+    const baseScore = cand.minutes_from_now - exactSun10 * 1.2 + transfers * 3.0;
+    let penalty = 0;
+    let label = "Sunnig prognostiziert";
+    if (fc.trend === "fading") {
+      penalty = fc.precip_mm >= 0.3 ? 75 : 45;
+      label = "Eher bewölkt bi Akunft";
+    } else if (fc.trend === "partly") {
+      penalty = 10;
+      label = "Wechselhaft bi Akunft";
+    } else if (fc.trend === "sunny" && fc.sun_min_h >= 45) {
+      penalty = -5;
+    }
+    return {
+      ...cand,
+      sun_min: exactSun10,
+      effective_sun: exactSun10,
+      temp_c:
+        fc.temp_c !== null && fc.temp_c !== undefined ? fc.temp_c : cand.temp_c,
+      precip_mm: fc.precip_mm,
+      rank_score: Math.round((baseScore + penalty) * 100) / 100,
+      arrival_forecast: { ...fc, label },
+      drop_clearing: fc.trend === "fading",
+    };
+  }
+
   if (cand.is_forecast_clearing) {
     if (!fc || fc.sun_min_h < 25 || fc.precip_mm >= 0.3) {
       return {
@@ -469,8 +592,9 @@ export function applyArrivalForecastAdjustment(cand, fc) {
 async function attachArrivalForecasts(
   routed,
   simulateFog,
-  nowEpoch,
-  curatedForecastById = null
+  refEpoch,
+  curatedForecastById = null,
+  forecastHours = 10
 ) {
   if (!routed || !routed.length) return routed;
 
@@ -502,7 +626,8 @@ async function attachArrivalForecasts(
 
   if (missingIndices.length) {
     const fetched = await fetchIconChForecastBatch(
-      missingIndices.map((i) => ({ lat: routed[i].lat, lon: routed[i].lon }))
+      missingIndices.map((i) => ({ lat: routed[i].lat, lon: routed[i].lon })),
+      { forecastHours }
     );
     missingIndices.forEach((origIdx, k) => {
       rawByIdx[origIdx] = fetched[k] || null;
@@ -512,7 +637,7 @@ async function attachArrivalForecasts(
   const adjusted = routed.map((res, idx) => {
     const arrEp =
       (res.itinerary && res.itinerary.end_epoch) ||
-      nowEpoch + ((res.itinerary && res.itinerary.duration_s) || 0);
+      refEpoch + ((res.itinerary && res.itinerary.duration_s) || 0);
     const fc = evaluateArrivalForecast(rawByIdx[idx], arrEp);
     return applyArrivalForecastAdjustment(res, fc);
   });
@@ -532,7 +657,259 @@ export async function findSunEscape({
   label = "",
   forceSearch = false,
   simulateFog = false,
+  nextDay = false,
+  departureHour = 9,
+  nowDate = null,
 }) {
+  const effectiveNow = nowDate ? new Date(nowDate) : new Date();
+  const isNextDay = Boolean(nextDay && !simulateFog);
+
+  if (isNextDay) {
+    const nextDep = getNextDayDepartureInfo(lat, lon, departureHour, effectiveNow);
+    const forecastDay = {
+      date: nextDep.ymd,
+      label: nextDep.label,
+      is_today: nextDep.is_today,
+      departure_hour: nextDep.departure_hour,
+      departure_local: nextDep.departure_local,
+      departure_epoch: nextDep.epoch,
+    };
+
+    const [rev, forecastBatch] = await Promise.all([
+      reverseGeocode(lat, lon),
+      fetchIconChForecastBatch([{ lat, lon }, ...CURATED_SPOTS], {
+        forecastHours: 48,
+      }),
+    ]);
+
+    const originRawFc = forecastBatch[0] || null;
+    const curatedForecastById = new Map();
+    for (let i = 0; i < CURATED_SPOTS.length; i++) {
+      if (forecastBatch[i + 1]) {
+        curatedForecastById.set(CURATED_SPOTS[i].id, forecastBatch[i + 1]);
+      }
+    }
+    if (curatedForecastById.size === 0) {
+      throw new Error("MeteoSchweiz ICON-CH Prognose isch grad nöd erreichbar.");
+    }
+
+    const originStation =
+      rev.station_name || `${lat.toFixed(4)},${lon.toFixed(4)}`;
+    const originLabel = (label || "").trim() || rev.name || originStation;
+    const origin = {
+      label: originLabel,
+      station_name: originStation,
+      lat: Math.round(lat * 1e5) / 1e5,
+      lon: Math.round(lon * 1e5) / 1e5,
+    };
+
+    const targetSolar = getSolarStatus(lat, lon, nextDep.date);
+    const maxArrivalEpoch = targetSolar.sunset_epoch
+      ? targetSolar.sunset_epoch - 25 * 60
+      : null;
+
+    const originFc = evaluateArrivalForecast(originRawFc, nextDep.epoch + 1800);
+    const originWeather = {
+      sun_min: originFc
+        ? Math.round(((originFc.sun_min_h / 60) * 10) * 10) / 10
+        : null,
+      sun_pct: originFc ? originFc.sun_pct : null,
+      temp_c: originFc ? originFc.temp_c : null,
+      humidity_pct: null,
+      precip_mm: originFc ? originFc.precip_mm : 0.0,
+      nearest_station: null,
+    };
+
+    const forecastStations = buildForecastMapStations(
+      curatedForecastById,
+      nextDep.epoch + 3600
+    );
+    const fogCeiling = estimateFogCeiling(forecastStations);
+
+    if (
+      !forceSearch &&
+      originFc &&
+      originFc.sun_min_h >= 40 &&
+      originFc.precip_mm < 0.1
+    ) {
+      return {
+        status: "already_sunny",
+        simulate_fog: false,
+        forecast_day: forecastDay,
+        obs_time_local: "",
+        origin,
+        origin_weather: originWeather,
+        fog_ceiling: fogCeiling,
+        solar: targetSolar,
+        message: `Luut ICON-CH Prognose schiint d'Sunne ${
+          nextDep.is_today ? "hüt" : "morn"
+        } ab ${nextDep.departure_local} bi dir (${originLabel}) scho (~${
+          originFc.sun_pct
+        }% Sunne)! Oder willsch glich no wiiter ufe?`,
+        stations: forecastStations,
+      };
+    }
+
+    const refEpoch = nextDep.epoch;
+    const candidates = buildForecastCandidates(
+      lat,
+      lon,
+      curatedForecastById,
+      refEpoch
+    );
+    const MIN_OPTIONS = 4;
+
+    const sunnyPool = candidates.filter(
+      (c) => c.effective_sun >= 5.0 && c.precip_mm < 0.2
+    );
+    const northPool = sunnyPool
+      .filter((c) => c.region === "north" || c.straight_km <= 95.0)
+      .sort(
+        (a, b) =>
+          a.straight_km -
+          a.pool_sun * 2.5 -
+          (b.straight_km - b.pool_sun * 2.5)
+      );
+
+    const seenIds = new Set();
+    async function tryStage(slice, maxMin) {
+      const fresh = slice.filter((c) => !seenIds.has(c.id));
+      fresh.forEach((c) => seenIds.add(c.id));
+      if (!fresh.length) return [];
+      return routeBatch(
+        fresh,
+        lat,
+        lon,
+        originStation,
+        originLabel,
+        refEpoch,
+        maxMin,
+        nextDep.epoch,
+        maxArrivalEpoch
+      );
+    }
+
+    // Stage 1: Closest sunny regional spots
+    let routed = await tryStage(northPool.slice(0, 10), 165);
+
+    // Stage 1b: Additional regional spots if fewer than MIN_OPTIONS
+    if (routed.length < MIN_OPTIONS && northPool.length > 10) {
+      const moreRegional = await tryStage(northPool.slice(10, 18), 165);
+      routed = routed.concat(moreRegional);
+    }
+
+    const hadRegional = routed.length > 0;
+    let ranNational = false;
+
+    // Stage 2: National top-up if regional results are empty or fewer than MIN_OPTIONS
+    if (routed.length < MIN_OPTIONS && sunnyPool.length) {
+      ranNational = true;
+      const nationalPool = sunnyPool
+        .filter((c) => !seenIds.has(c.id))
+        .sort(
+          (a, b) =>
+            a.straight_km -
+            a.pool_sun * 4.0 -
+            (b.straight_km - b.pool_sun * 4.0)
+        );
+      const natRoutes = await tryStage(nationalPool.slice(0, 8), null);
+      routed = routed.concat(natRoutes);
+    }
+
+    // Stage 3: Partly-sunny (>= 3/10 min) top-up if still fewer than MIN_OPTIONS
+    if (routed.length < MIN_OPTIONS) {
+      const partlyPool = candidates
+        .filter((c) => !seenIds.has(c.id) && c.effective_sun >= 3.0 && c.precip_mm < 0.2)
+        .sort((a, b) => {
+          const aNorth = a.region === "north" || a.straight_km <= 95.0 ? 0 : 1;
+          const bNorth = b.region === "north" || b.straight_km <= 95.0 ? 0 : 1;
+          if (aNorth !== bNorth) return aNorth - bNorth;
+          return (
+            a.straight_km -
+            a.effective_sun * 3.0 -
+            (b.straight_km - b.effective_sun * 3.0)
+          );
+        });
+      const partlyRoutes = await tryStage(partlyPool.slice(0, 6), null);
+      routed = routed.concat(partlyRoutes);
+    }
+
+    if (!routed.length) {
+      return {
+        status: "no_sun_anywhere",
+        simulate_fog: false,
+        forecast_day: forecastDay,
+        obs_time_local: "",
+        origin,
+        origin_weather: originWeather,
+        fog_ceiling: fogCeiling,
+        solar: targetSolar,
+        message: `Luut ICON-CH Prognose isch ${
+          nextDep.is_today ? "hüt" : "morn"
+        } ab ${
+          nextDep.departure_local
+        } i de ganze Schwiiz alles grau — vo Schaffhuuse bis is Tessin. Probier e spöteri Ziit obe oder mach es Fondue!`,
+        stations: forecastStations,
+      };
+    }
+
+    routed = await attachArrivalForecasts(
+      routed,
+      false,
+      refEpoch,
+      curatedForecastById,
+      48
+    );
+
+    if (
+      hadRegional &&
+      !ranNational &&
+      (routed.length < MIN_OPTIONS ||
+        routed.every(
+          (r) => r.arrival_forecast && r.arrival_forecast.trend === "fading"
+        ))
+    ) {
+      const nationalPool = sunnyPool
+        .filter((c) => !seenIds.has(c.id))
+        .sort(
+          (a, b) =>
+            a.straight_km -
+            a.pool_sun * 4.0 -
+            (b.straight_km - b.pool_sun * 4.0)
+        );
+      const natRoutes = await tryStage(nationalPool.slice(0, 8), null);
+      if (natRoutes.length) {
+        const natWithFc = await attachArrivalForecasts(
+          natRoutes,
+          false,
+          refEpoch,
+          curatedForecastById,
+          48
+        );
+        routed = routed.concat(natWithFc).sort(
+          (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
+        );
+      }
+    }
+
+    const expandedNational = !hadRegional && routed.length > 0;
+
+    return {
+      status: "found",
+      expanded_national: expandedNational,
+      simulate_fog: false,
+      forecast_day: forecastDay,
+      obs_time_local: "",
+      origin,
+      origin_weather: originWeather,
+      fog_ceiling: fogCeiling,
+      solar: targetSolar,
+      best: routed[0],
+      alternatives: routed.slice(1, 5),
+      stations: forecastStations,
+    };
+  }
+
   const [rev, rawStations, curatedForecasts] = await Promise.all([
     reverseGeocode(lat, lon),
     fetchLiveStations(),
@@ -565,14 +942,29 @@ export async function findSunEscape({
   const obsTimeLocal = obsTimes.length ? obsTimes.sort().pop() : "";
   const compact = compactStations(stations);
 
-  const solar = getSolarStatus(lat, lon);
+  const solar = getSolarStatus(lat, lon, effectiveNow);
   if (!simulateFog && (solar.is_night || solar.too_close_to_sunset)) {
-    const msg = solar.is_night
-      ? `Es isch Nacht, du Held! D'Sunne isch scho lang im Bett (Sunneufgang morn am ${solar.sunrise_local || "Morge"}). Mach der lieber es Fondue oder schalt unde de Test-Modus ii.`
-      : `Bis du dört bisch, isch d'Sunne scho wäg — sie gaht hüt scho am ${solar.sunset_local} under (no ${Math.max(0, solar.minutes_to_sunset)} Min). Morn wieder, oder probier de Test-Modus unde!`;
+    let msg;
+    if (solar.is_night && solar.next_day_is_today) {
+      msg = `Es isch no Nacht! D'Sunne gaht hüt am ${
+        solar.sunrise_local || "Morge"
+      } uf. Lueg scho mol d'Prognose für hüt Morge aa, oder schalt de Test-Modus ii.`;
+    } else if (solar.is_night) {
+      msg = `Es isch Nacht, du Held! D'Sunne isch scho lang im Bett (Sunneufgang morn am ${
+        solar.sunrise_local || "Morge"
+      }). Lueg scho mol, wo's morn sunnig wird — oder mach der es Fondue.`;
+    } else {
+      msg = `Bis du dört bisch, isch d'Sunne scho wäg — sie gaht hüt scho am ${
+        solar.sunset_local
+      } under (no ${Math.max(
+        0,
+        solar.minutes_to_sunset
+      )} Min). Lueg scho mol, wo's morn sunnig wird!`;
+    }
     return {
       status: "night",
       simulate_fog: simulateFog,
+      forecast_day: null,
       obs_time_local: obsTimeLocal,
       origin,
       solar,
@@ -594,6 +986,7 @@ export async function findSunEscape({
     return {
       status: "already_sunny",
       simulate_fog: simulateFog,
+      forecast_day: null,
       obs_time_local: obsTimeLocal,
       origin,
       origin_weather: originWeather,
@@ -604,7 +997,7 @@ export async function findSunEscape({
     };
   }
 
-  const nowEpoch = Date.now() / 1000.0;
+  const nowEpoch = effectiveNow.getTime() / 1000.0;
   const candidates = buildCandidates(
     lat,
     lon,
@@ -692,6 +1085,7 @@ export async function findSunEscape({
     return {
       status: "no_sun_anywhere",
       simulate_fog: simulateFog,
+      forecast_day: null,
       obs_time_local: obsTimeLocal,
       origin,
       origin_weather: originWeather,
@@ -747,6 +1141,7 @@ export async function findSunEscape({
     status: "found",
     expanded_national: expandedNational,
     simulate_fog: simulateFog,
+    forecast_day: null,
     obs_time_local: obsTimeLocal,
     origin,
     origin_weather: originWeather,

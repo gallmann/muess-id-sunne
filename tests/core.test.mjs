@@ -6,7 +6,9 @@ import {
   estimateFogCeiling,
   evaluateArrivalForecast,
   fetchIconChForecastBatch,
+  getNextDayDepartureInfo,
   getSolarStatus,
+  zurichDateTimeToUtc,
 } from "../js/meteoswiss.js";
 import {
   applyArrivalForecastAdjustment,
@@ -317,5 +319,138 @@ test("live escape from Zürich HB and Schaffhausen with simulated fog", async ()
   for (const leg of sh.best.itinerary.legs) {
     assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
     assert.ok(!["START", "END"].includes(leg.to.toUpperCase()));
+  }
+});
+
+test("getSolarStatus and getNextDayDepartureInfo handle evening, pre-sunset, pre-dawn, and DST", () => {
+  // Evening 20:00 CET -> tomorrow 09:00 CET (08:00Z)
+  const evening = new Date("2026-12-11T19:00:00Z");
+  const stEvening = getSolarStatus(47.38, 8.54, evening);
+  assert.equal(stEvening.is_night, true);
+  assert.equal(stEvening.next_day_is_today, false);
+  const depEvening = getNextDayDepartureInfo(47.38, 8.54, 9, evening);
+  assert.equal(depEvening.ymd, "2026-12-12");
+  assert.equal(depEvening.is_today, false);
+  assert.equal(depEvening.departure_local, "09:00");
+  assert.equal(depEvening.date.toISOString(), "2026-12-12T08:00:00.000Z");
+
+  // Pre-sunset 16:20 CET -> too_close_to_sunset, tomorrow 09:00 CET
+  const preSunset = new Date("2026-12-11T15:20:00Z");
+  const stPreSunset = getSolarStatus(47.38, 8.54, preSunset);
+  assert.equal(stPreSunset.is_night, false);
+  assert.equal(stPreSunset.too_close_to_sunset, true);
+  assert.equal(stPreSunset.next_day_is_today, false);
+  const depPreSunset = getNextDayDepartureInfo(47.38, 8.54, 9, preSunset);
+  assert.equal(depPreSunset.ymd, "2026-12-12");
+  assert.equal(depPreSunset.is_today, false);
+
+  // Pre-dawn 05:00 CET -> same calendar day 09:00 CET
+  const preDawn = new Date("2026-12-12T04:00:00Z");
+  const stPreDawn = getSolarStatus(47.38, 8.54, preDawn);
+  assert.equal(stPreDawn.is_night, true);
+  assert.equal(stPreDawn.next_day_is_today, true);
+  const depPreDawn = getNextDayDepartureInfo(47.38, 8.54, 9, preDawn);
+  assert.equal(depPreDawn.ymd, "2026-12-12");
+  assert.equal(depPreDawn.is_today, true);
+  assert.equal(depPreDawn.date.toISOString(), "2026-12-12T08:00:00.000Z");
+
+  // Spring DST transition: Sat 2026-03-28 22:00 CET -> Sun 2026-03-29 09:00 CEST (07:00Z)
+  const dstEve = new Date("2026-03-28T21:00:00Z");
+  const depDst = getNextDayDepartureInfo(47.38, 8.54, 9, dstEve);
+  assert.equal(depDst.ymd, "2026-03-29");
+  assert.equal(depDst.is_today, false);
+  assert.equal(depDst.date.toISOString(), "2026-03-29T07:00:00.000Z");
+});
+
+test("applyArrivalForecastAdjustment scores and filters is_forecast_only candidates", () => {
+  const baseCand = {
+    id: "uetliberg",
+    is_forecast_only: true,
+    minutes_from_now: 35,
+    temp_c: 1.0,
+    itinerary: { transfers: 0 },
+  };
+  const sunnyFc = {
+    sun_min_h: 54,
+    sun_pct: 90,
+    cloud_pct: 10,
+    precip_mm: 0.0,
+    temp_c: 3.5,
+    trend: "sunny",
+    label: "Blibt sunnig",
+  };
+  const fadingFc = {
+    sun_min_h: 10,
+    sun_pct: 17,
+    cloud_pct: 90,
+    precip_mm: 0.0,
+    temp_c: 0.5,
+    trend: "fading",
+    label: "Zieht bis Akunft zue",
+  };
+
+  const adjSunny = applyArrivalForecastAdjustment(baseCand, sunnyFc);
+  assert.equal(adjSunny.sun_min, 9);
+  assert.equal(adjSunny.effective_sun, 9);
+  assert.equal(adjSunny.temp_c, 3.5);
+  assert.equal(adjSunny.drop_clearing, false);
+  assert.equal(adjSunny.arrival_forecast.label, "Sunnig prognostiziert");
+  // 35 - 9 * 1.2 + 0 - 5 = 19.2
+  assert.equal(adjSunny.rank_score, 19.2);
+
+  const adjFading = applyArrivalForecastAdjustment(baseCand, fadingFc);
+  assert.equal(adjFading.drop_clearing, true);
+  assert.equal(adjFading.arrival_forecast.label, "Eher bewölkt bi Akunft");
+  assert.ok(adjFading.rank_score > adjSunny.rank_score);
+});
+
+test("live next-day findSunEscape evaluates tomorrow ICON-CH forecast and ÖV connections", async () => {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Zurich",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = {};
+  for (const p of fmt.formatToParts(new Date())) {
+    if (p.type !== "literal") parts[p.type] = Number(p.value);
+  }
+  // 23:00 Europe/Zurich today is always night year-round and targets tomorrow morning within 48h
+  const eveningNow = zurichDateTimeToUtc(parts.year, parts.month, parts.day, 23, 0);
+  const expectedDep = getNextDayDepartureInfo(47.37785, 8.54035, 9, eveningNow);
+
+  const nightRes = await findSunEscape({
+    lat: 47.37785,
+    lon: 8.54035,
+    label: "Zürich HB",
+    nextDay: false,
+    nowDate: eveningNow,
+  });
+  assert.equal(nightRes.status, "night");
+  assert.equal(nightRes.solar.next_day_is_today, false);
+
+  const nextDayRes = await findSunEscape({
+    lat: 47.37785,
+    lon: 8.54035,
+    label: "Zürich HB",
+    nextDay: true,
+    departureHour: 9,
+    forceSearch: true,
+    nowDate: eveningNow,
+  });
+  assert.ok(["found", "no_sun_anywhere"].includes(nextDayRes.status));
+  assert.ok(nextDayRes.forecast_day);
+  assert.equal(nextDayRes.forecast_day.date, expectedDep.ymd);
+  assert.equal(nextDayRes.forecast_day.departure_hour, 9);
+  assert.ok(nextDayRes.stations.length > 0);
+  assert.ok(nextDayRes.stations.every((s) => s.is_forecast === true));
+
+  if (nextDayRes.status === "found") {
+    assert.ok(nextDayRes.best);
+    assert.equal(nextDayRes.best.is_forecast_only, true);
+    assert.equal(nextDayRes.best.itinerary.dep_date, expectedDep.ymd);
+    assert.ok(nextDayRes.best.sbb_url.includes(`datum=${expectedDep.ymd}`));
+    assert.ok(nextDayRes.best.sbb_app_url.includes(`date=${expectedDep.ymd}`));
+    assert.ok(nextDayRes.best.arrival_forecast);
   }
 });

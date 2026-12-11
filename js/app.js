@@ -10,6 +10,12 @@ const LOADING_QUIPS = [
   "Rechne di schnällschti ÖV-Verbindig id Sunne...",
 ];
 
+const NEXT_DAY_LOADING_QUIPS = [
+  "Fröge s'ICON-CH Modäll vo MeteoSchweiz für d'Prognose...",
+  "Sueche, wo's ab em Morge am sunnigschte wird...",
+  "Rechne d'ÖV-Verbindige für d'Abfahrt...",
+];
+
 const ICONS = {
   sun: `<svg class="sun-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="currentColor" stroke="none"/><path d="M8 1.5v1.6M8 12.9v1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M1.5 8h1.6M12.9 8h1.6M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg>`,
   walk: `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="2.6" r="1.2" fill="currentColor" stroke="none"/><path d="M6.5 6.2 8.4 5l1.7 1.6 1.9.7M8.4 5l-.8 4-2.1 4.2M7.6 9l2.4 1.6.6 2.6"/></svg>`,
@@ -28,6 +34,8 @@ const ICONS = {
 const state = {
   view: "start",
   simulateFog: false,
+  nextDay: false,
+  nextDayHour: 9,
   lastOrigin: null,
   resultData: null,
   selectedCandidateId: null,
@@ -60,10 +68,14 @@ const els = {
   topbarWeather: document.getElementById("topbar-weather"),
   simStrip: document.getElementById("sim-strip"),
   btnExitSim: document.getElementById("btn-exit-sim"),
+  forecastStrip: document.getElementById("forecast-strip"),
+  forecastStripLabel: document.getElementById("forecast-strip-label"),
+  btnExitForecast: document.getElementById("btn-exit-forecast"),
   resultsContent: document.getElementById("results-content"),
   mapPanel: document.getElementById("map-panel"),
   btnToggleMap: document.getElementById("btn-toggle-map"),
   mapContainerWrap: document.getElementById("map-container-wrap"),
+  mapLegendSun: document.getElementById("map-legend-sun"),
   footerMeta: document.getElementById("footer-meta"),
   btnToggleSim: document.getElementById("btn-toggle-sim"),
 };
@@ -99,12 +111,13 @@ function showView(name) {
 function startLoading(allowManualShortcut = false) {
   showView("loading");
   els.btnCancelGps.hidden = !allowManualShortcut;
+  const quips = state.nextDay ? NEXT_DAY_LOADING_QUIPS : LOADING_QUIPS;
   let idx = 0;
-  els.loadingQuip.textContent = LOADING_QUIPS[0];
+  els.loadingQuip.textContent = quips[0];
   if (state.quipTimer) clearInterval(state.quipTimer);
   state.quipTimer = setInterval(() => {
-    idx = (idx + 1) % LOADING_QUIPS.length;
-    els.loadingQuip.textContent = LOADING_QUIPS[idx];
+    idx = (idx + 1) % quips.length;
+    els.loadingQuip.textContent = quips[idx];
   }, 1900);
 }
 
@@ -171,6 +184,8 @@ async function runEscapeSearch({ lat, lon, label, forceSearch = false }) {
       label: label || "",
       forceSearch,
       simulateFog: state.simulateFog,
+      nextDay: state.nextDay,
+      departureHour: state.nextDayHour,
     });
     state.resultData = data;
     state.selectedCandidateId = data.best ? data.best.id : null;
@@ -200,6 +215,22 @@ function updateSimButtons() {
     ? "Test-Modus aktiv (Hochnebel ca. 820 m) · Usstelle"
     : "Test-Modus (Hochnebel simulieren)";
   els.simStrip.hidden = !state.simulateFog;
+}
+
+function updateForecastStrip(forecastDay) {
+  if (!forecastDay) {
+    els.forecastStrip.hidden = true;
+    return;
+  }
+  els.forecastStrip.hidden = false;
+  const dayWord = forecastDay.is_today ? "hüt" : "morn";
+  els.forecastStripLabel.textContent = `Prognose für ${dayWord} (${forecastDay.label})`;
+  document.querySelectorAll(".time-pill").forEach((pill) => {
+    const h = Number(pill.getAttribute("data-hour"));
+    const isActive = h === forecastDay.departure_hour;
+    pill.classList.toggle("active", isActive);
+    pill.setAttribute("aria-pressed", isActive ? "true" : "false");
+  });
 }
 
 function renderSbbBadge(badge) {
@@ -299,7 +330,7 @@ function renderTimeline(legs) {
   return `<div class="journey-timeline">${rows}</div>`;
 }
 
-function renderConnectionCard(cand, isHero) {
+function renderConnectionCard(cand, isHero, forecastDay = null) {
   const itin = cand.itinerary;
   const badgesHtml = (itin.transit_badges || []).map(renderSbbBadge).join("");
   const ft = itin.first_transit;
@@ -313,11 +344,19 @@ function renderConnectionCard(cand, isHero) {
 
   const fc = cand.arrival_forecast;
   const weatherLabel =
-    fc && fc.trend === "clearing"
+    cand.is_forecast_only && fc
+      ? `~${escapeHtml(fc.sun_pct)}%${tempTxt}`
+      : fc && fc.trend === "clearing"
       ? `Prognose ~${escapeHtml(fc.sun_pct)}%${tempTxt}`
       : `${Math.round(cand.sun_min)}/10${tempTxt}`;
   const forecastHtml = fc
-    ? fc.trend === "fading"
+    ? cand.is_forecast_only
+      ? fc.trend === "fading"
+        ? `<div class="conn-forecast-warn">Prognose bi Akunft (${escapeHtml(itin.arr_time)}): eher bewölkt (${escapeHtml(fc.sun_min_h)} Min/h)</div>`
+        : fc.trend === "partly"
+        ? `<div class="conn-forecast-ok">Prognose bi Akunft (${escapeHtml(itin.arr_time)}): wechselhaft (~${escapeHtml(fc.sun_pct)}% Sunne)</div>`
+        : `<div class="conn-forecast-ok">Prognose bi Akunft (${escapeHtml(itin.arr_time)}): sunnig (~${escapeHtml(fc.sun_pct)}% Sunne)</div>`
+      : fc.trend === "fading"
       ? `<div class="conn-forecast-warn">Bi Akunft (${escapeHtml(itin.arr_time)}): zieht vermuetlich zue (${escapeHtml(fc.sun_min_h)} Min/h)</div>`
       : fc.trend === "clearing"
       ? `<div class="conn-forecast-clearing">Jetzt na grau (${Math.round(cand.sun_min)}/10) · söll bis Akunft (${escapeHtml(itin.arr_time)}) ufmache</div>`
@@ -330,7 +369,10 @@ function renderConnectionCard(cand, isHero) {
   if (ft && ft.from) metaParts.push(`ab ${escapeHtml(ft.from)}`);
   const metaLeft = metaParts.join(" · ");
 
-  const kicker = isHero ? `<div class="conn-kicker">Schnällschti Flucht</div>` : "";
+  const kickerText = forecastDay
+    ? `Schnällschti Flucht ${forecastDay.is_today ? "hüt" : "morn"}`
+    : "Schnällschti Flucht";
+  const kicker = isHero ? `<div class="conn-kicker">${kickerText}</div>` : "";
   const vibe = isHero && cand.vibe ? `<p class="conn-vibe">${escapeHtml(cand.vibe)}</p>` : "";
 
   const sbbActionsHtml = isMobileDevice()
@@ -402,47 +444,80 @@ function renderConnectionCard(cand, isHero) {
 function renderResults(data) {
   showView("results");
   updateSimButtons();
+  updateForecastStrip(data.forecast_day || null);
 
   const originLabel = (data.origin && data.origin.label) || "Standort";
   els.topbarOriginLabel.textContent = `Ab ${originLabel}`;
-  if (data.obs_time_local) {
+  if (data.forecast_day) {
+    els.footerMeta.textContent = "Prognose: MeteoSchweiz ICON-CH · ÖV: Transitous / OpenDataCH";
+  } else if (data.obs_time_local) {
     els.footerMeta.textContent = `MeteoSchweiz ${data.obs_time_local} (OGD & ICON-CH) · Transitous / OpenDataCH`;
+  } else {
+    els.footerMeta.textContent = "Daten: MeteoSchweiz (OGD & ICON-CH) & Transitous / OpenDataCH";
   }
 
   if (data.fog_ceiling && data.fog_ceiling.detected && data.fog_ceiling.ceiling_m) {
-    els.topbarWeather.textContent = `Näbelgränze ca. ${data.fog_ceiling.ceiling_m} m`;
+    els.topbarWeather.textContent = data.forecast_day
+      ? `Prognose Näbel ca. ${data.fog_ceiling.ceiling_m} m`
+      : `Näbelgränze ca. ${data.fog_ceiling.ceiling_m} m`;
     els.topbarWeather.hidden = false;
   } else if (data.origin_weather && data.origin_weather.sun_min !== null) {
     const ow = data.origin_weather;
     const tempPart = ow.temp_c !== null ? ` · ${ow.temp_c}°C` : "";
-    els.topbarWeather.textContent = `Bi dir: ${Math.round(ow.sun_min)}/10 Sunne${tempPart}`;
+    els.topbarWeather.textContent =
+      data.forecast_day && ow.sun_pct !== null
+        ? `Bi dir: ~${ow.sun_pct}% Sunne${tempPart}`
+        : `Bi dir: ${Math.round(ow.sun_min)}/10 Sunne${tempPart}`;
     els.topbarWeather.hidden = false;
   } else {
     els.topbarWeather.hidden = true;
   }
 
+  if (els.mapLegendSun) {
+    els.mapLegendSun.textContent = data.forecast_day ? "Sunne (≥50%)" : "Sunne (≥5/10)";
+  }
+
   if (data.status === "night") {
+    const isTooLate = Boolean(data.solar && data.solar.too_close_to_sunset);
+    const isTodayMorning = Boolean(data.solar && data.solar.next_day_is_today);
+    const nightTitle = isTooLate ? "D'Sunne gaht gli under!" : "Es isch Nacht, du Held!";
+    const nextDayBtnLabel = isTodayMorning
+      ? "Prognose für hüt Morge luege"
+      : "Prognose für morn luege";
     els.resultsContent.innerHTML = `
       <div class="sbb-panel status-card">
         <div class="status-icon-wrap">${ICONS.moon}</div>
-        <h2>Es isch Nacht, du Held!</h2>
+        <h2>${nightTitle}</h2>
         <p>${escapeHtml(data.message)}</p>
         <div class="status-actions">
-          <button type="button" class="sbb-btn-primary" id="btn-night-sim">
+          <button type="button" class="sbb-btn-primary" id="btn-night-next-day">
+            ${nextDayBtnLabel}
+          </button>
+          <button type="button" class="sbb-btn-outline" id="btn-night-sim">
             Test-Modus (Hochnebel simulieren)
           </button>
         </div>
       </div>
     `;
+    document.getElementById("btn-night-next-day").onclick = () => {
+      state.simulateFog = false;
+      state.nextDay = true;
+      state.nextDayHour = 9;
+      runEscapeSearch(state.lastOrigin);
+    };
     document.getElementById("btn-night-sim").onclick = () => {
+      state.nextDay = false;
       state.simulateFog = true;
       runEscapeSearch(state.lastOrigin);
     };
   } else if (data.status === "already_sunny") {
+    const sunnyTitle = data.forecast_day
+      ? `${data.forecast_day.is_today ? "Hüt" : "Morn"} isch's bi dir scho sunnig!`
+      : "Du bisch scho ade Sunne!";
     els.resultsContent.innerHTML = `
       <div class="sbb-panel status-card">
         <div class="status-icon-wrap">${ICONS.sun}</div>
-        <h2>Du bisch scho ade Sunne!</h2>
+        <h2>${sunnyTitle}</h2>
         <p>${escapeHtml(data.message)}</p>
         <div class="status-actions">
           <button type="button" class="sbb-btn-primary" id="btn-force-search">
@@ -455,26 +530,30 @@ function renderResults(data) {
       runEscapeSearch({ ...state.lastOrigin, forceSearch: true });
     };
   } else if (data.status === "no_sun_anywhere") {
+    const noSunTitle = data.forecast_day
+      ? `${data.forecast_day.is_today ? "Hüt" : "Morn"} überall grau — blib dihei!`
+      : "Überall grau — blib dihei!";
     els.resultsContent.innerHTML = `
       <div class="sbb-panel status-card">
         <div class="status-icon-wrap">${ICONS.cloud}</div>
-        <h2>Überall grau — blib dihei!</h2>
+        <h2>${noSunTitle}</h2>
         <p>${escapeHtml(data.message)}</p>
       </div>
     `;
   } else if (data.status === "found" && data.best) {
+    const dayWord = data.forecast_day ? (data.forecast_day.is_today ? "hüt" : "morn") : "";
     const nationalBanner = data.expanded_national
       ? `<div class="national-strip">
-           <strong>Im Norde isch alles zue.</strong> Automatisch uf die ganz Schwiiz erwiteret:
+           <strong>Im Norde isch ${data.forecast_day ? `${dayWord} ` : ""}alles zue.</strong> Automatisch uf die ganz Schwiiz erwiteret:
          </div>`
       : "";
 
-    const heroHtml = renderConnectionCard(data.best, true);
+    const heroHtml = renderConnectionCard(data.best, true, data.forecast_day || null);
     const alts = data.alternatives || [];
     const altsHtml = alts.length
       ? `
         <h2 class="alt-section-title">Wiiteri Verbindige</h2>
-        ${alts.map((alt) => renderConnectionCard(alt, false)).join("")}
+        ${alts.map((alt) => renderConnectionCard(alt, false, data.forecast_day || null)).join("")}
       `
       : "";
 
@@ -565,8 +644,13 @@ function renderMapContent() {
   (data.stations || []).forEach((s) => {
     const sun = s.sun_min;
     const isSunny = sun !== null && sun >= 5.0;
-    const sunTxt = sun !== null ? `${Math.round(sun)}/10 Min` : "k.A.";
-    const tempTxt = s.temp_c !== null ? `${s.temp_c}°C` : "–";
+    const sunTxt =
+      s.is_forecast || data.forecast_day
+        ? `Prognose: ~${s.sun_pct ?? Math.round((sun || 0) * 10)}% Sunne`
+        : sun !== null
+        ? `Sunne: ${Math.round(sun)}/10 Min`
+        : "Sunne: k.A.";
+    const tempTxt = s.temp_c !== null && s.temp_c !== undefined ? `${s.temp_c}°C` : "–";
     L.circleMarker([s.lat, s.lon], {
       radius: isSunny ? 6 : 4,
       color: isSunny ? "#B45309" : "#686868",
@@ -574,7 +658,7 @@ function renderMapContent() {
       fillColor: isSunny ? "#E69A00" : "#A8A8A8",
       fillOpacity: isSunny ? 0.9 : 0.45,
     })
-      .bindPopup(`<strong>${escapeHtml(s.name)}</strong> (${s.elevation_m} m)<br>Sunne: ${sunTxt}<br>Temp: ${tempTxt}`)
+      .bindPopup(`<strong>${escapeHtml(s.name)}</strong> (${s.elevation_m} m)<br>${sunTxt}<br>Temp: ${tempTxt}`)
       .addTo(stations);
   });
 
@@ -774,14 +858,39 @@ document.addEventListener("click", (e) => {
   if (!els.locationForm.contains(e.target)) closeDropdown();
 });
 
-// --- Main navigation & Test-Modus ---
+// --- Main navigation, Next-day forecast & Test-Modus ---
 els.btnHeroStart.addEventListener("click", () => requestGpsAndSearch());
 els.btnRetryGps.addEventListener("click", () => requestGpsAndSearch());
 els.btnChangeLocation.addEventListener("click", () => showManualLocation(""));
 els.btnToggleMap.addEventListener("click", () => setMapExpanded(!state.mapExpanded));
 
+document.querySelectorAll(".time-pill").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    const hour = Number(pill.getAttribute("data-hour"));
+    if (!Number.isFinite(hour)) return;
+    state.nextDay = true;
+    state.simulateFog = false;
+    state.nextDayHour = hour;
+    if (state.lastOrigin) {
+      runEscapeSearch(state.lastOrigin);
+    }
+  });
+});
+
+els.btnExitForecast.addEventListener("click", () => {
+  state.nextDay = false;
+  updateForecastStrip(null);
+  if (state.lastOrigin) {
+    runEscapeSearch(state.lastOrigin);
+  }
+});
+
 function toggleTestMode() {
   state.simulateFog = !state.simulateFog;
+  if (state.simulateFog) {
+    state.nextDay = false;
+    updateForecastStrip(null);
+  }
   updateSimButtons();
   if (state.lastOrigin) {
     runEscapeSearch(state.lastOrigin);

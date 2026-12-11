@@ -622,13 +622,18 @@ function parseOpendataDuration(durStr) {
   );
 }
 
-async function planViaOpendata(frStation, toStation) {
+async function planViaOpendata(frStation, toStation, departureEpoch = null) {
   try {
     const params = new URLSearchParams({
       from: frStation,
       to: toStation,
       limit: "3",
     });
+    if (departureEpoch) {
+      const depDt = new Date(departureEpoch * 1000);
+      params.set("date", ZURICH_DATE_FMT.format(depDt));
+      params.set("time", ZURICH_HHMM_FMT.format(depDt));
+    }
     const data = await httpGetJson(`${OPENDATA_CH_BASE}/v1/connections?${params}`, 7000);
     const conns = data.connections || [];
     if (!conns.length) return null;
@@ -719,18 +724,19 @@ export async function planTransitNow(
   frLon,
   toLat,
   toLon,
-  { sbbDestName = null, frStationName = null, maxWalkS = 2400 } = {}
+  { sbbDestName = null, frStationName = null, maxWalkS = 2400, departureEpoch = null } = {}
 ) {
-  const nowEpoch = Date.now() / 1000.0;
-  const bucket5m = Math.floor(nowEpoch / 300);
+  const refEpoch = departureEpoch || Date.now() / 1000.0;
+  const bucket5m = Math.floor(refEpoch / 300);
+  const cacheTtl = departureEpoch ? 1800 : 180;
   const cacheKey = `v3:${frLat.toFixed(4)},${frLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}@${bucket5m}:w=${maxWalkS}`;
-  const cached = GLOBAL_CACHE.get("transit_now", cacheKey, 180);
+  const cached = GLOBAL_CACHE.get("transit_now", cacheKey, cacheTtl);
   if (cached) return cached;
 
   const directKm = distKm([frLat, frLon], [toLat, toLon]);
   if (directKm < 0.35) {
     const walkS = Math.max(60, Math.round((directKm * 1000) / 1.25));
-    const startDt = new Date();
+    const startDt = new Date(refEpoch * 1000);
     const endDt = new Date(startDt.getTime() + walkS * 1000);
     const res = finalizeItinerary({
       startIso: startDt.toISOString(),
@@ -764,7 +770,7 @@ export async function planTransitNow(
     return res;
   }
 
-  const utcIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const utcIso = new Date(refEpoch * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
   const url =
     `${MOTIS_MIRRORS[0]}/api/v1/plan?` +
     `fromPlace=${frLat.toFixed(5)},${frLon.toFixed(5)}&` +
@@ -780,7 +786,7 @@ export async function planTransitNow(
       const parsed = rawItins.map(parseMotisItinerary);
       const withinWalk = parsed.filter((it) => it.walk_s <= maxWalkS);
       let pool = withinWalk.length ? withinWalk : parsed;
-      const soon = pool.filter((it) => it.start_epoch <= nowEpoch + 3600);
+      const soon = pool.filter((it) => it.start_epoch <= refEpoch + 3600);
       if (soon.length) pool = soon;
       pool.sort(
         (a, b) =>
@@ -795,7 +801,7 @@ export async function planTransitNow(
   }
 
   if (!best && frStationName && sbbDestName) {
-    best = await planViaOpendata(frStationName, sbbDestName);
+    best = await planViaOpendata(frStationName, sbbDestName, departureEpoch);
   }
 
   if (best && best.source !== "opendata") {

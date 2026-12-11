@@ -122,6 +122,18 @@
           <button id="btn-exit-sim" type="button" class="text-link-btn">Beände</button>
         </div>
 
+        <div id="forecast-strip" class="forecast-strip" hidden>
+          <span id="forecast-strip-label" class="forecast-strip-label">Prognose für morn</span>
+          <div class="forecast-strip-controls">
+            <div class="forecast-time-pills" role="group" aria-label="Abfahrtsziit">
+              <button type="button" class="time-pill" data-hour="9">09:00</button>
+              <button type="button" class="time-pill" data-hour="11">11:00</button>
+              <button type="button" class="time-pill" data-hour="13">13:00</button>
+            </div>
+            <button id="btn-exit-forecast" type="button" class="text-link-btn">Beände</button>
+          </div>
+        </div>
+
         <div id="results-content" class="results-content"></div>
 
         <!-- Collapsible Map -->
@@ -141,7 +153,7 @@
           <div id="map-container-wrap" class="map-container-wrap" hidden>
             <div id="map" class="map-canvas"></div>
             <div class="map-legend">
-              <span><i class="dot dot-sun"></i> Sunne (&ge;5/10)</span>
+              <span><i class="dot dot-sun"></i> <span id="map-legend-sun">Sunne (&ge;5/10)</span></span>
               <span><i class="dot dot-fog"></i> Grau / Näbel</span>
               <span><i class="dot dot-route"></i> ÖV-Route</span>
             </div>
