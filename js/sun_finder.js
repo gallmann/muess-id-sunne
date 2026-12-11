@@ -5,6 +5,8 @@
 import {
   applyFogSimulation,
   estimateFogCeiling,
+  evaluateArrivalForecast,
+  fetchIconChForecastBatch,
   fetchLiveStations,
   getSolarStatus,
 } from "./meteoswiss.js";
@@ -386,6 +388,56 @@ async function routeBatch(
   return results;
 }
 
+async function attachArrivalForecasts(routed, simulateFog, nowEpoch) {
+  if (!routed || !routed.length) return routed;
+
+  if (simulateFog) {
+    return routed.map((res) => ({
+      ...res,
+      arrival_forecast: {
+        sun_min_h: 55,
+        sun_pct: 92,
+        cloud_pct: 10,
+        precip_mm: 0,
+        trend: "sunny",
+        label: "Blibt sunnig",
+      },
+    }));
+  }
+
+  const forecasts = await fetchIconChForecastBatch(
+    routed.map((r) => ({ lat: r.lat, lon: r.lon }))
+  );
+
+  const updated = routed.map((res, idx) => {
+    const arrEp =
+      (res.itinerary && res.itinerary.end_epoch) ||
+      nowEpoch + ((res.itinerary && res.itinerary.duration_s) || 0);
+    const fc = evaluateArrivalForecast(forecasts[idx], arrEp);
+    if (!fc) return { ...res, arrival_forecast: null };
+
+    let penalty = 0;
+    if (fc.trend === "fading") {
+      penalty = fc.precip_mm >= 0.3 ? 75 : 45;
+    } else if (fc.trend === "partly") {
+      penalty = 10;
+    } else if (fc.trend === "sunny" && fc.sun_min_h >= 45) {
+      penalty = -5;
+    }
+
+    return {
+      ...res,
+      rank_score: Math.round((res.rank_score + penalty) * 100) / 100,
+      arrival_forecast: fc,
+    };
+  });
+
+  updated.sort(
+    (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
+  );
+  return updated;
+}
+
 export async function findSunEscape({
   lat,
   lon,
@@ -523,6 +575,8 @@ export async function findSunEscape({
       stations: compact,
     };
   }
+
+  routed = await attachArrivalForecasts(routed, simulateFog, nowEpoch);
 
   return {
     status: "found",

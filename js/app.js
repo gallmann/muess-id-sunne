@@ -311,6 +311,13 @@ function renderConnectionCard(cand, isHero) {
   const tempTxt = cand.temp_c !== null && cand.temp_c !== undefined ? ` · ${escapeHtml(cand.temp_c)}°C` : "";
   const extraTag = cand.ticket_type === "extra" ? `<span class="conn-ticket-tag">Bergbahn Extra</span>` : "";
 
+  const fc = cand.arrival_forecast;
+  const forecastHtml = fc
+    ? fc.trend === "fading"
+      ? `<div class="conn-forecast-warn">Bi Akunft (${escapeHtml(itin.arr_time)}): zieht vermuetlich zue (${escapeHtml(fc.sun_min_h)} Min/h)</div>`
+      : `<div class="conn-forecast-ok">${escapeHtml(fc.label)} · Bi Akunft (${escapeHtml(itin.arr_time)}) ~${escapeHtml(fc.sun_pct)}% Sunne</div>`
+    : "";
+
   const metaParts = [];
   if (ft && ft.from_track) metaParts.push(`<span class="conn-platform">Gl. ${escapeHtml(ft.from_track)}</span>`);
   metaParts.push(itin.transfers === 0 ? "Direkt" : `${itin.transfers}× umstiige`);
@@ -372,6 +379,7 @@ function renderConnectionCard(cand, isHero) {
         <span class="conn-meta-left">${metaLeft}</span>
         <span class="conn-dur">${escapeHtml(itin.duration_str)}</span>
       </div>
+      ${forecastHtml}
 
       <div class="conn-details" ${isHero ? "" : "hidden"}>
         ${renderTimeline(itin.legs)}
@@ -392,7 +400,7 @@ function renderResults(data) {
   const originLabel = (data.origin && data.origin.label) || "Standort";
   els.topbarOriginLabel.textContent = `Ab ${originLabel}`;
   if (data.obs_time_local) {
-    els.footerMeta.textContent = `MeteoSchweiz ${data.obs_time_local} · ÖV via Transitous / OpenDataCH`;
+    els.footerMeta.textContent = `MeteoSchweiz ${data.obs_time_local} (OGD & ICON-CH) · Transitous / OpenDataCH`;
   }
 
   if (data.fog_ceiling && data.fog_ceiling.detected && data.fog_ceiling.ceiling_m) {

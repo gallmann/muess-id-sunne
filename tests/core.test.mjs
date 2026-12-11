@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   applyFogSimulation,
   estimateFogCeiling,
+  evaluateArrivalForecast,
+  fetchIconChForecastBatch,
   getSolarStatus,
 } from "../js/meteoswiss.js";
 import { findSunEscape, sanitizeItineraryLabels } from "../js/sun_finder.js";
@@ -183,6 +185,53 @@ test("parseMotisItinerary extracts SBB metadata and sanitizes START/END", () => 
   assert.equal(appUrl.searchParams.get("time"), "10:17");
 });
 
+test("evaluateArrivalForecast classifies sunny, partly, and fading trends", () => {
+  const baseEpoch = Math.round(Date.parse("2026-12-11T10:00:00Z") / 1000);
+  const fc = {
+    times_epoch: [baseEpoch, baseEpoch + 3600, baseEpoch + 7200, baseEpoch + 10800],
+    sun_min_h: [55, 50, 25, 5],
+    cloud_pct: [10, 15, 60, 95],
+    precip_mm: [0, 0, 0.1, 0],
+  };
+
+  const sunny = evaluateArrivalForecast(fc, baseEpoch);
+  assert.equal(sunny.trend, "sunny");
+  assert.equal(sunny.sun_min_h, 53);
+  assert.equal(sunny.sun_pct, 88);
+
+  const partly = evaluateArrivalForecast(fc, baseEpoch + 7200);
+  assert.equal(partly.trend, "partly");
+  assert.equal(partly.sun_min_h, 15);
+
+  const fadingByCloud = evaluateArrivalForecast(fc, baseEpoch + 10800);
+  assert.equal(fadingByCloud.trend, "fading");
+
+  const fcRain = {
+    times_epoch: [baseEpoch, baseEpoch + 3600],
+    sun_min_h: [30, 25],
+    cloud_pct: [70, 80],
+    precip_mm: [0.4, 0.5],
+  };
+  const fadingByRain = evaluateArrivalForecast(fcRain, baseEpoch);
+  assert.equal(fadingByRain.trend, "fading");
+  assert.equal(fadingByRain.precip_mm, 0.5);
+});
+
+test("live ICON-CH forecast batch returns hourly sunshine for Zürich and Lugano", async () => {
+  const batch = await fetchIconChForecastBatch([
+    { lat: 47.37785, lon: 8.54035 },
+    { lat: 46.0053, lon: 8.9469 },
+  ]);
+  assert.equal(batch.length, 2);
+  for (const fc of batch) {
+    assert.ok(fc);
+    assert.ok(fc.times_epoch.length >= 6);
+    for (const s of fc.sun_min_h) {
+      assert.ok(s >= 0 && s <= 60);
+    }
+  }
+});
+
 test("live geocoding returns Swiss addresses and ÖV stations", async () => {
   const addrRes = await geocodeSuggestions("Bahnhofstrasse 1 Zürich");
   assert.ok(addrRes.length > 0);
@@ -212,6 +261,8 @@ test("live escape from Zürich HB and Schaffhausen with simulated fog", async ()
   assert.ok(zrh.best.sbb_app_url.startsWith("https://a.sbbmobile.ch/timetable?"));
   assert.ok(zrh.best.sbb_app_url.includes("date="));
   assert.ok(zrh.best.sbb_app_url.includes("time="));
+  assert.ok(zrh.best.arrival_forecast);
+  assert.equal(zrh.best.arrival_forecast.trend, "sunny");
   for (const leg of zrh.best.itinerary.legs) {
     assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
     assert.ok(!["START", "END"].includes(leg.to.toUpperCase()));

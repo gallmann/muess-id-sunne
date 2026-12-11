@@ -525,6 +525,21 @@ body {
   white-space: nowrap;
 }
 
+.conn-forecast-ok {
+  margin-top: 4px;
+  font-size: 0.76rem;
+  color: var(--sbb-granite);
+  font-variant-numeric: tabular-nums;
+}
+
+.conn-forecast-warn {
+  margin-top: 4px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--sbb-red);
+  font-variant-numeric: tabular-nums;
+}
+
 .sun-svg {
   color: var(--sbb-sun);
   flex-shrink: 0;

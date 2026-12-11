@@ -381,3 +381,145 @@ export function applyFogSimulation(stations, ceilingM = 820.0) {
     return stn;
   });
 }
+
+const OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast";
+
+function parseUtcHourEpoch(isoStr) {
+  const s = String(isoStr || "").trim();
+  if (!s) return 0;
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/.test(s) ? s : `${s}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? 0 : Math.round(ms / 1000);
+}
+
+function parseOpenMeteoItem(item) {
+  const h = (item && item.hourly) || {};
+  const rawTimes = h.time || [];
+  const rawSun = h.sunshine_duration || [];
+  const rawCloud = h.cloud_cover || [];
+  const rawPrecip = h.precipitation || [];
+
+  if (!rawTimes.length) return null;
+
+  const times_epoch = [];
+  const sun_min_h = [];
+  const cloud_pct = [];
+  const precip_mm = [];
+
+  for (let i = 0; i < rawTimes.length; i++) {
+    const ep = parseUtcHourEpoch(rawTimes[i]);
+    if (!ep) continue;
+    times_epoch.push(ep);
+    sun_min_h.push(Math.max(0, Math.min(60, Math.round((Number(rawSun[i]) || 0) / 60))));
+    cloud_pct.push(Math.max(0, Math.min(100, Math.round(Number(rawCloud[i]) || 0))));
+    precip_mm.push(Math.round((Number(rawPrecip[i]) || 0) * 10) / 10);
+  }
+
+  return times_epoch.length ? { times_epoch, sun_min_h, cloud_pct, precip_mm } : null;
+}
+
+export async function fetchIconChForecastBatch(points) {
+  if (!points || !points.length) return [];
+
+  const hourBucket = new Date().toISOString().slice(0, 13);
+  const results = new Array(points.length).fill(null);
+  const uncachedIndices = [];
+  const uncachedKeys = [];
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const key = `${Number(p.lat).toFixed(2)},${Number(p.lon).toFixed(2)}@${hourBucket}`;
+    const cached = GLOBAL_CACHE.get("icon_ch", key, 1800);
+    if (cached !== null) {
+      results[i] = cached;
+    } else {
+      uncachedIndices.push(i);
+      uncachedKeys.push(key);
+    }
+  }
+
+  if (!uncachedIndices.length) return results;
+
+  try {
+    const lats = uncachedIndices.map((i) => Number(points[i].lat).toFixed(4)).join(",");
+    const lons = uncachedIndices.map((i) => Number(points[i].lon).toFixed(4)).join(",");
+    const url =
+      `${OPEN_METEO_BASE}?latitude=${lats}&longitude=${lons}` +
+      `&hourly=sunshine_duration,cloud_cover,cloud_cover_low,precipitation` +
+      `&models=meteoswiss_icon_seamless&forecast_hours=10&timezone=UTC`;
+
+    const resp = await fetchWithTimeout(url, 8000);
+    const data = await resp.json();
+    const list = Array.isArray(data) ? data : [data];
+
+    for (let j = 0; j < uncachedIndices.length; j++) {
+      const idx = uncachedIndices[j];
+      const parsed = parseOpenMeteoItem(list[j]);
+      results[idx] = parsed;
+      if (parsed) {
+        GLOBAL_CACHE.set("icon_ch", uncachedKeys[j], parsed);
+      }
+    }
+  } catch {
+    // Degrade gracefully; live SwissMetNet observations still work
+  }
+
+  return results;
+}
+
+export function evaluateArrivalForecast(forecast, arrivalEpochSec) {
+  if (!forecast || !forecast.times_epoch || !forecast.times_epoch.length) {
+    return null;
+  }
+
+  const { times_epoch, sun_min_h, cloud_pct, precip_mm } = forecast;
+  let indices = [];
+  for (let i = 0; i < times_epoch.length; i++) {
+    const t = times_epoch[i];
+    if (t >= arrivalEpochSec && t <= arrivalEpochSec + 7200) {
+      indices.push(i);
+      if (indices.length >= 2) break;
+    }
+  }
+
+  if (!indices.length) {
+    let bestIdx = times_epoch.length - 1;
+    let bestDiff = Infinity;
+    for (let i = 0; i < times_epoch.length; i++) {
+      const diff = times_epoch[i] - arrivalEpochSec;
+      if (diff >= 0 && diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    indices = [bestIdx];
+  }
+
+  const avgSun = Math.round(
+    indices.reduce((acc, idx) => acc + (sun_min_h[idx] ?? 0), 0) / indices.length
+  );
+  const sunPct = Math.round((avgSun / 60) * 100);
+  const avgCloud = Math.round(
+    indices.reduce((acc, idx) => acc + (cloud_pct[idx] ?? 0), 0) / indices.length
+  );
+  const maxPrecip = Math.max(...indices.map((idx) => precip_mm[idx] ?? 0));
+
+  let trend = "sunny";
+  let label = "Blibt sunnig";
+  if (avgSun < 15 || maxPrecip >= 0.3) {
+    trend = "fading";
+    label = "Zieht bis Akunft zue";
+  } else if (avgSun < 35) {
+    trend = "partly";
+    label = "Wechselhaft bi Akunft";
+  }
+
+  return {
+    sun_min_h: avgSun,
+    sun_pct: sunPct,
+    cloud_pct: avgCloud,
+    precip_mm: Math.round(maxPrecip * 10) / 10,
+    trend,
+    label,
+  };
+}
