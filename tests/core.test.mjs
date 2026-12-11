@@ -8,6 +8,8 @@ import {
 } from "../js/meteoswiss.js";
 import { findSunEscape, sanitizeItineraryLabels } from "../js/sun_finder.js";
 import {
+  buildSbbAppLink,
+  buildSbbLink,
   decodePolyline,
   fmtDuration,
   geocodeSuggestions,
@@ -154,6 +156,31 @@ test("parseMotisItinerary extracts SBB metadata and sanitizes START/END", () => 
   const cleaned = sanitizeItineraryLabels(parsed, "Stahlgiesserei 3", "Lugano");
   assert.equal(cleaned.legs[0].from, "Stahlgiesserei 3");
   assert.equal(cleaned.legs[cleaned.legs.length - 1].to, "Lugano");
+
+  assert.equal(parsed.dep_date, "2026-12-11");
+  assert.equal(parsed.first_transit.dep_date, "2026-12-11");
+
+  const webUrl = new URL(
+    buildSbbLink("Schaffhausen", "Lugano", "2026-12-11", "10:17")
+  );
+  assert.equal(webUrl.origin + webUrl.pathname, "https://www.sbb.ch/de");
+  assert.equal(webUrl.searchParams.get("von"), "Schaffhausen");
+  assert.equal(webUrl.searchParams.get("nach"), "Lugano");
+  assert.equal(webUrl.searchParams.get("datum"), "2026-12-11");
+  assert.equal(webUrl.searchParams.get("zeit"), "10:17");
+  assert.equal(webUrl.searchParams.get("an"), "false");
+
+  const appUrl = new URL(
+    buildSbbAppLink("Schaffhausen", "Lugano", "2026-12-11", "10:17")
+  );
+  assert.equal(
+    appUrl.origin + appUrl.pathname,
+    "https://a.sbbmobile.ch/timetable"
+  );
+  assert.equal(appUrl.searchParams.get("from"), "Schaffhausen");
+  assert.equal(appUrl.searchParams.get("to"), "Lugano");
+  assert.equal(appUrl.searchParams.get("date"), "2026-12-11");
+  assert.equal(appUrl.searchParams.get("time"), "10:17");
 });
 
 test("live geocoding returns Swiss addresses and ÖV stations", async () => {
@@ -179,6 +206,12 @@ test("live escape from Zürich HB and Schaffhausen with simulated fog", async ()
   assert.ok(zrh.best.sun_min >= 5.0);
   assert.ok(zrh.best.itinerary.legs.length > 0);
   assert.ok(zrh.best.minutes_from_now < 165);
+  assert.ok(zrh.best.sbb_url.startsWith("https://www.sbb.ch/de?"));
+  assert.ok(zrh.best.sbb_url.includes("datum="));
+  assert.ok(zrh.best.sbb_url.includes("zeit="));
+  assert.ok(zrh.best.sbb_app_url.startsWith("https://a.sbbmobile.ch/timetable?"));
+  assert.ok(zrh.best.sbb_app_url.includes("date="));
+  assert.ok(zrh.best.sbb_app_url.includes("time="));
   for (const leg of zrh.best.itinerary.legs) {
     assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
     assert.ok(!["START", "END"].includes(leg.to.toUpperCase()));

@@ -76,6 +76,13 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function isMobileDevice() {
+  return (
+    typeof navigator !== "undefined" &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "")
+  );
+}
+
 function showView(name) {
   state.view = name;
   Object.entries(els.views).forEach(([k, el]) => {
@@ -313,6 +320,21 @@ function renderConnectionCard(cand, isHero) {
   const kicker = isHero ? `<div class="conn-kicker">Schnällschti Flucht</div>` : "";
   const vibe = isHero && cand.vibe ? `<p class="conn-vibe">${escapeHtml(cand.vibe)}</p>` : "";
 
+  const sbbActionsHtml = isMobileDevice()
+    ? `
+          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_app_url || cand.sbb_url)}" onclick="event.stopPropagation()">
+            <span>SBB App</span>
+            ${ICONS.external}
+          </a>
+          <a class="sbb-btn-outline" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
+            <span>sbb.ch</span>
+          </a>`
+    : `
+          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
+            <span>SBB Fahrplan</span>
+            ${ICONS.external}
+          </a>`;
+
   return `
     <article class="sbb-conn-card ${isHero ? "is-hero expanded" : "is-alt"}" data-cand-id="${escapeHtml(cand.id)}">
       ${kicker}
@@ -353,11 +375,7 @@ function renderConnectionCard(cand, isHero) {
 
       <div class="conn-details" ${isHero ? "" : "hidden"}>
         ${renderTimeline(itin.legs)}
-        <div class="tl-actions">
-          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
-            <span>SBB Fahrplan</span>
-            ${ICONS.external}
-          </a>
+        <div class="tl-actions">${sbbActionsHtml}
           <button type="button" class="sbb-btn-outline js-show-map" data-cand-id="${escapeHtml(cand.id)}" onclick="event.stopPropagation()">
             Uf de Charte
           </button>

@@ -10,6 +10,7 @@ import {
 } from "./meteoswiss.js";
 import { CURATED_SPOTS } from "./spots.js";
 import {
+  buildSbbAppLink,
   buildSbbLink,
   distKm,
   planTransitNow,
@@ -310,10 +311,15 @@ async function routeCandidate(
   const rankScore =
     minutesFromNow - cand.effective_sun * 1.2 + itin.transfers * 3.0;
 
+  const sbbFrom = (itin.first_transit && itin.first_transit.from) || originStation;
+  const sbbDate = (itin.first_transit && itin.first_transit.dep_date) || itin.dep_date || "";
+  const sbbTime = (itin.first_transit && itin.first_transit.dep_time) || itin.dep_time || "";
+
   return {
     ...cand,
     sbb_station: sbbDest,
-    sbb_url: buildSbbLink(originStation, sbbDest),
+    sbb_url: buildSbbLink(sbbFrom, sbbDest, sbbDate, sbbTime),
+    sbb_app_url: buildSbbAppLink(sbbFrom, sbbDest, sbbDate, sbbTime),
     minutes_from_now: minutesFromNow,
     wait_min: waitMin,
     rank_score: Math.round(rankScore * 100) / 100,

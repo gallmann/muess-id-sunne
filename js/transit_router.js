@@ -22,6 +22,13 @@ const ZURICH_HHMM_FMT = new Intl.DateTimeFormat("de-CH", {
   hourCycle: "h23",
 });
 
+const ZURICH_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Zurich",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 const SWISS_ALIASES = {
   zurich: ["Zürich HB", 47.37785, 8.54035, "Bahnhof"],
   zürich: ["Zürich HB", 47.37785, 8.54035, "Bahnhof"],
@@ -153,6 +160,15 @@ export function isoToLocalHHMM(isoStr) {
     return isoStr.length >= 16 ? isoStr.slice(11, 16) : isoStr;
   }
   return ZURICH_HHMM_FMT.format(new Date(ts));
+}
+
+export function isoToLocalDate(isoStr) {
+  if (!isoStr) return "";
+  const ts = Date.parse(isoStr);
+  if (Number.isNaN(ts)) {
+    return /^\d{4}-\d{2}-\d{2}/.test(isoStr) ? isoStr.slice(0, 10) : "";
+  }
+  return ZURICH_DATE_FMT.format(new Date(ts));
 }
 
 export function isoToEpoch(isoStr) {
@@ -373,9 +389,19 @@ export async function reverseGeocode(lat, lon) {
   return fallback;
 }
 
-export function buildSbbLink(fromName, toName) {
+export function buildSbbLink(fromName, toName, dateYmd = "", timeHHMM = "") {
   const params = new URLSearchParams({ von: fromName, nach: toName });
-  return `https://www.sbb.ch/de/kaufen/pages/fahrplan/fahrplan.xhtml?${params}`;
+  if (dateYmd) params.set("datum", dateYmd);
+  if (timeHHMM) params.set("zeit", timeHHMM);
+  params.set("an", "false");
+  return `https://www.sbb.ch/de?${params}`;
+}
+
+export function buildSbbAppLink(fromName, toName, dateYmd = "", timeHHMM = "") {
+  const params = new URLSearchParams({ from: fromName, to: toName });
+  if (dateYmd) params.set("date", dateYmd);
+  if (timeHHMM) params.set("time", timeHHMM);
+  return `https://a.sbbmobile.ch/timetable?${params}`;
 }
 
 export function classifyProductKind(mode, route) {
@@ -456,6 +482,7 @@ function finalizeItinerary({ startIso, endIso, durS, legs, source }) {
       from: ft.from,
       from_track: ft.from_track,
       headsign: ft.headsign,
+      dep_date: ft.dep_date || isoToLocalDate(startIso),
       dep_time: ft.dep_time,
     };
   }
@@ -499,6 +526,7 @@ function finalizeItinerary({ startIso, endIso, durS, legs, source }) {
   }
 
   return {
+    dep_date: isoToLocalDate(startIso) || ZURICH_DATE_FMT.format(new Date()),
     dep_time: isoToLocalHHMM(startIso),
     arr_time: isoToLocalHHMM(endIso),
     start_epoch: isoToEpoch(startIso),
@@ -562,6 +590,7 @@ export function parseMotisItinerary(rawItin) {
       from_track: fromTrack,
       to_track: toTrack,
       distance_m: distanceM,
+      dep_date: isoToLocalDate(startIso),
       dep_time: isoToLocalHHMM(startIso),
       arr_time: isoToLocalHHMM(endIso),
       duration_s: durS,
@@ -664,6 +693,7 @@ async function planViaOpendata(frStation, toStation) {
           from_track: String(dep.platform || "").trim(),
           to_track: String(arr.platform || "").trim(),
           distance_m: null,
+          dep_date: isoToLocalDate(depIso),
           dep_time: isoToLocalHHMM(depIso),
           arr_time: isoToLocalHHMM(arrIso),
           duration_s: secDur,
@@ -693,7 +723,7 @@ export async function planTransitNow(
 ) {
   const nowEpoch = Date.now() / 1000.0;
   const bucket5m = Math.floor(nowEpoch / 300);
-  const cacheKey = `v2:${frLat.toFixed(4)},${frLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}@${bucket5m}:w=${maxWalkS}`;
+  const cacheKey = `v3:${frLat.toFixed(4)},${frLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}@${bucket5m}:w=${maxWalkS}`;
   const cached = GLOBAL_CACHE.get("transit_now", cacheKey, 180);
   if (cached) return cached;
 
@@ -717,6 +747,7 @@ export async function planTransitNow(
           from_track: "",
           to_track: "",
           distance_m: Math.round(directKm * 1000),
+          dep_date: isoToLocalDate(startDt.toISOString()),
           dep_time: isoToLocalHHMM(startDt.toISOString()),
           arr_time: isoToLocalHHMM(endDt.toISOString()),
           duration_s: walkS,
