@@ -55,6 +55,7 @@ const els = {
     results: document.getElementById("view-results"),
   },
   btnHeroStart: document.getElementById("btn-hero-start"),
+  btnHeroGuest: document.getElementById("btn-hero-guest"),
   loadingQuip: document.getElementById("loading-quip"),
   btnCancelGps: document.getElementById("btn-cancel-gps"),
   gpsNotice: document.getElementById("gps-notice"),
@@ -860,6 +861,7 @@ document.addEventListener("click", (e) => {
 
 // --- Main navigation, Next-day forecast & Test-Modus ---
 els.btnHeroStart.addEventListener("click", () => requestGpsAndSearch());
+els.btnHeroGuest.addEventListener("click", () => requestGpsAndSearch());
 els.btnRetryGps.addEventListener("click", () => requestGpsAndSearch());
 els.btnChangeLocation.addEventListener("click", () => showManualLocation(""));
 els.btnToggleMap.addEventListener("click", () => setMapExpanded(!state.mapExpanded));
