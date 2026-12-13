@@ -126,7 +126,7 @@ export async function fetchStationMetadata() {
   }
 
   if (Object.keys(meta).length > 0) {
-    GLOBAL_CACHE.set("meteoswiss", "smn_meta_v1", meta);
+    GLOBAL_CACHE.set("meteoswiss", "smn_meta_v1", meta, 86400 * 7);
   }
   return meta;
 }
@@ -143,6 +143,7 @@ export async function fetchLiveStations() {
   const rows = parseSemicolonCsv(text);
 
   const stations = [];
+  let maxObsMs = 0;
   for (const row of rows) {
     const abbr = (row["Station/Location"] || "").trim();
     const m = meta[abbr];
@@ -159,6 +160,12 @@ export async function fetchLiveStations() {
     if (windKmh === null) windKmh = parseFloatOrNull(row.fu3towz0);
 
     const { obsTsUtc, obsLocal } = parseObsTimestamp(row.Date);
+    if (obsTsUtc) {
+      const obsMs = Date.parse(obsTsUtc);
+      if (Number.isFinite(obsMs) && obsMs > maxObsMs) {
+        maxObsMs = obsMs;
+      }
+    }
     stations.push({
       abbr,
       name: m.name,
@@ -177,8 +184,19 @@ export async function fetchLiveStations() {
     });
   }
 
+  if (maxObsMs > 0) {
+    const staleCutoffMs = maxObsMs - 5400 * 1000;
+    for (const s of stations) {
+      if (!s.obs_ts_utc) continue;
+      const obsMs = Date.parse(s.obs_ts_utc);
+      if (Number.isFinite(obsMs) && obsMs < staleCutoffMs) {
+        s.sun_min = null;
+      }
+    }
+  }
+
   if (stations.length > 0) {
-    GLOBAL_CACHE.set("meteoswiss", "live_stations_v1", stations);
+    GLOBAL_CACHE.set("meteoswiss", "live_stations_v1", stations, 300);
   }
   return stations;
 }
@@ -476,22 +494,29 @@ function parseOpenMeteoItem(item) {
     temp_c.push(tVal !== null ? Math.round(tVal * 10) / 10 : null);
   }
 
+  const elev = parseFloatOrNull(item && item.elevation);
   return times_epoch.length
-    ? { times_epoch, sun_min_h, cloud_pct, precip_mm, temp_c }
+    ? {
+        times_epoch,
+        sun_min_h,
+        cloud_pct,
+        precip_mm,
+        temp_c,
+        elevation_m: elev !== null ? Math.round(elev) : null,
+      }
     : null;
 }
 
 export async function fetchIconChForecastBatch(points, { forecastHours = 10 } = {}) {
   if (!points || !points.length) return [];
 
-  const hourBucket = new Date().toISOString().slice(0, 13);
   const results = new Array(points.length).fill(null);
   const uncachedIndices = [];
   const uncachedKeys = [];
 
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
-    const key = `v2:${Number(p.lat).toFixed(2)},${Number(p.lon).toFixed(2)}@${hourBucket}:h${forecastHours}`;
+    const key = `v3:${Number(p.lat).toFixed(3)},${Number(p.lon).toFixed(3)}:h${forecastHours}`;
     const cached = GLOBAL_CACHE.get("icon_ch", key, 1800);
     if (cached !== null) {
       results[i] = cached;
@@ -520,7 +545,7 @@ export async function fetchIconChForecastBatch(points, { forecastHours = 10 } = 
       const parsed = parseOpenMeteoItem(list[j]);
       results[idx] = parsed;
       if (parsed) {
-        GLOBAL_CACHE.set("icon_ch", uncachedKeys[j], parsed);
+        GLOBAL_CACHE.set("icon_ch", uncachedKeys[j], parsed, 1800);
       }
     }
   } catch {
@@ -530,18 +555,37 @@ export async function fetchIconChForecastBatch(points, { forecastHours = 10 } = 
   return results;
 }
 
-export function evaluateArrivalForecast(forecast, arrivalEpochSec) {
+export function evaluateArrivalForecast(forecast, arrivalEpochSec, options = {}) {
   if (!forecast || !forecast.times_epoch || !forecast.times_epoch.length) {
     return null;
   }
 
+  const { sunsetEpochSec = null } = options || {};
+  const hasSunset = Number.isFinite(sunsetEpochSec);
   const { times_epoch, sun_min_h, cloud_pct, precip_mm } = forecast;
+
+  const bucketAvailSec = (t) =>
+    hasSunset ? Math.max(0, Math.min(3600, sunsetEpochSec - (t - 3600))) : 3600;
+
   let indices = [];
   for (let i = 0; i < times_epoch.length; i++) {
     const t = times_epoch[i];
     if (t >= arrivalEpochSec && t <= arrivalEpochSec + 7200) {
+      if (hasSunset && bucketAvailSec(t) < 900) continue;
       indices.push(i);
       if (indices.length >= 2) break;
+    }
+  }
+
+  if (!indices.length && hasSunset) {
+    let latestDayIdx = -1;
+    for (let i = 0; i < times_epoch.length; i++) {
+      if (bucketAvailSec(times_epoch[i]) >= 900 && times_epoch[i] <= arrivalEpochSec + 7200) {
+        latestDayIdx = i;
+      }
+    }
+    if (latestDayIdx >= 0) {
+      indices = [latestDayIdx];
     }
   }
 
@@ -558,8 +602,18 @@ export function evaluateArrivalForecast(forecast, arrivalEpochSec) {
     indices = [bestIdx];
   }
 
+  const effectiveSun = (idx) => {
+    const raw = sun_min_h[idx] ?? 0;
+    if (!hasSunset) return raw;
+    const avail = bucketAvailSec(times_epoch[idx]);
+    if (avail >= 900 && avail < 3600) {
+      return Math.min(60, Math.round(raw * (3600 / avail)));
+    }
+    return raw;
+  };
+
   const avgSun = Math.round(
-    indices.reduce((acc, idx) => acc + (sun_min_h[idx] ?? 0), 0) / indices.length
+    indices.reduce((acc, idx) => acc + effectiveSun(idx), 0) / indices.length
   );
   const sunPct = Math.round((avgSun / 60) * 100);
   const avgCloud = Math.round(
@@ -738,7 +792,7 @@ export async function lookupMeteoSwissLinkForCoords(lat, lon) {
     const slug = attrs && attrs.langtext ? slugifyMeteoPlace(attrs.langtext) : "";
     if (/^\d{4}$/.test(plz) && slug) {
       const link = buildMeteoSwissLink(`${slug}/${plz}`);
-      GLOBAL_CACHE.set("meteoswiss_link", key, link);
+      GLOBAL_CACHE.set("meteoswiss_link", key, link, 86400 * 14);
       return link;
     }
   } catch {
@@ -746,5 +800,51 @@ export async function lookupMeteoSwissLinkForCoords(lat, lon) {
   }
 
   return buildMeteoSwissLink(null);
+}
+
+export function wgs84ToLv95(lat, lon) {
+  const phi = (lat * 3600 - 169028.66) / 10000;
+  const lam = (lon * 3600 - 26782.5) / 10000;
+  const easting =
+    2600072.37 +
+    211455.93 * lam -
+    10938.51 * lam * phi -
+    0.36 * lam * phi * phi -
+    44.54 * lam * lam * lam;
+  const northing =
+    1200147.07 +
+    308807.95 * phi +
+    3745.25 * lam * lam +
+    76.63 * phi * phi -
+    194.56 * lam * lam * phi +
+    119.79 * phi * phi * phi;
+  return { easting, northing };
+}
+
+export async function fetchElevation(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (lat < 45.7 || lat > 47.9 || lon < 5.8 || lon > 10.6) return null;
+
+  const key = `${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}`;
+  const cached = GLOBAL_CACHE.get("elevation", key, 86400 * 30);
+  if (cached !== null) return cached;
+
+  try {
+    const { easting, northing } = wgs84ToLv95(lat, lon);
+    const url =
+      `https://api3.geo.admin.ch/rest/services/height?easting=${easting.toFixed(1)}` +
+      `&northing=${northing.toFixed(1)}&sr=2056`;
+    const resp = await fetchWithTimeout(url, 5000);
+    const data = await resp.json();
+    const h = parseFloatOrNull(data && data.height);
+    if (h !== null) {
+      const rounded = Math.round(h);
+      GLOBAL_CACHE.set("elevation", key, rounded, 86400 * 30);
+      return rounded;
+    }
+  } catch {
+    // Degrade gracefully when height service is unavailable
+  }
+  return null;
 }
 

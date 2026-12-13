@@ -7,6 +7,7 @@ import {
   buildMeteoSwissLink,
   estimateFogCeiling,
   evaluateArrivalForecast,
+  fetchElevation,
   fetchIconChForecastBatch,
   fetchLiveStations,
   findOriginClearingTime,
@@ -27,10 +28,7 @@ import {
 function compactStations(stations) {
   const out = [];
   for (const s of stations) {
-    if (
-      (s.sun_min === null || s.sun_min === undefined) &&
-      (s.temp_c === null || s.temp_c === undefined)
-    ) {
+    if (s.sun_min === null || s.sun_min === undefined) {
       continue;
     }
     out.push({
@@ -50,10 +48,11 @@ function compactStations(stations) {
   return out;
 }
 
-function estimateOriginWeather(lat, lon, stations) {
+export function estimateOriginWeather(lat, lon, stations, originElevM = null) {
   const valid = stations.filter(
     (s) => s.sun_min !== null && s.sun_min !== undefined
   );
+  const hasOriginElev = originElevM !== null && Number.isFinite(originElevM);
   if (!valid.length) {
     return {
       sun_min: null,
@@ -61,18 +60,31 @@ function estimateOriginWeather(lat, lon, stations) {
       humidity_pct: null,
       precip_mm: 0.0,
       nearest_station: null,
+      elevation_m: hasOriginElev ? Math.round(originElevM) : null,
     };
   }
 
   const scored = valid
     .map((s) => {
       const d = distKm([lat, lon], [s.lat, s.lon]);
-      const elevPenalty = Math.max(0.0, s.elevation_m - 650.0) / 120.0;
-      return { score: d + elevPenalty, d, s };
+      const dz = hasOriginElev
+        ? Math.abs(s.elevation_m - originElevM)
+        : Math.max(0.0, s.elevation_m - 600.0);
+      return { score: d + dz / 80.0, d, dz, s };
     })
     .sort((a, b) => a.score - b.score);
 
-  let nearby = scored.filter((item) => item.d <= 30.0).slice(0, 3);
+  let nearby;
+  if (hasOriginElev) {
+    nearby = scored
+      .filter((item) => item.d <= 35.0 && item.dz <= 250.0)
+      .slice(0, 3);
+    if (!nearby.length) {
+      nearby = scored.filter((item) => item.d <= 35.0).slice(0, 3);
+    }
+  } else {
+    nearby = scored.filter((item) => item.d <= 30.0).slice(0, 3);
+  }
   if (!nearby.length) nearby = scored.slice(0, 2);
 
   function wavg(field) {
@@ -81,7 +93,8 @@ function estimateOriginWeather(lat, lon, stations) {
     for (const item of nearby) {
       const val = item.s[field];
       if (val === null || val === undefined) continue;
-      const w = 1.0 / Math.max(1.0, item.d ** 1.5);
+      const w =
+        (1.0 / Math.max(1.0, item.d ** 1.5)) * Math.exp(-item.dz / 120.0);
       num += w * Number(val);
       den += w;
     }
@@ -96,6 +109,7 @@ function estimateOriginWeather(lat, lon, stations) {
     precip_mm: wavg("precip_mm") || 0.0,
     nearest_station: `${nearest.name} (${Math.round(nearest.elevation_m)}m)`,
     nearest_dist_km: Math.round(nearby[0].d * 10) / 10,
+    elevation_m: hasOriginElev ? Math.round(originElevM) : null,
   };
 }
 
@@ -184,6 +198,8 @@ function scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling) {
     meteoswiss_path: spot.meteoswiss_path || null,
     ticket_type: spot.ticket_type,
     ticket_label: spot.ticket_label,
+    hike_min: spot.hike_min || 0,
+    hike_ascent_m: spot.hike_ascent_m || 0,
     vibe: spot.vibe,
     sun_min: Math.round(sunMin * 10) / 10,
     effective_sun: Math.round(sunMin * 10) / 10,
@@ -200,6 +216,25 @@ function scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling) {
 const SKIP_DYNAMIC_SMN = new Set(["LEI", "BEZ", "GOE", "MUB", "PSI"]);
 const MIN_ESCAPE_KM = 0.8;
 
+const ZURICH_MONTH_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Zurich",
+  month: "numeric",
+});
+
+export function isSpotSeasonallyClosed(spot, refDate = new Date()) {
+  if (!spot || !Array.isArray(spot.closed_months) || !spot.closed_months.length) {
+    return false;
+  }
+  let month = 0;
+  for (const p of ZURICH_MONTH_FMT.formatToParts(refDate)) {
+    if (p.type === "month") {
+      month = Number(p.value);
+      break;
+    }
+  }
+  return spot.closed_months.includes(month);
+}
+
 function buildCandidates(
   originLat,
   originLon,
@@ -213,9 +248,11 @@ function buildCandidates(
   const validStations = stations.filter(
     (s) => s.sun_min !== null && s.sun_min !== undefined
   );
+  const refDate = new Date(nowEpoch * 1000);
 
   const candidates = [];
   for (const spot of CURATED_SPOTS) {
+    if (isSpotSeasonallyClosed(spot, refDate)) continue;
     const rawDistKm = distKm([originLat, originLon], [spot.lat, spot.lon]);
     if (rawDistKm < MIN_ESCAPE_KM) continue;
     const scored = scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling);
@@ -228,8 +265,13 @@ function buildCandidates(
         1500,
         Math.min(12600, Math.round((straightKm / 40.0) * 3600 + 900))
       );
+      const spotSunset = rawFc
+        ? getSolarStatus(spot.lat, spot.lon, refDate).sunset_epoch
+        : null;
       const preFc = rawFc
-        ? evaluateArrivalForecast(rawFc, nowEpoch + estTravelSec)
+        ? evaluateArrivalForecast(rawFc, nowEpoch + estTravelSec, {
+            sunsetEpochSec: spotSunset,
+          })
         : null;
       const isClearing = Boolean(
         scored.effective_sun < 5.0 &&
@@ -272,6 +314,8 @@ function buildCandidates(
       meteoswiss_path: null,
       ticket_type: "ga",
       ticket_label: "Standard ÖV / GA",
+      hike_min: 0,
+      hike_ascent_m: 0,
       vibe: `Live-Sunne gmässe bi de Station ${s.name} (${s.abbr}).`,
       sun_min: Math.round(Number(s.sun_min) * 10) / 10,
       effective_sun: Math.round(Number(s.sun_min) * 10) / 10,
@@ -303,8 +347,10 @@ function buildForecastCandidates(
   curatedForecastById,
   refEpoch
 ) {
+  const refDate = new Date(refEpoch * 1000);
   const candidates = [];
   for (const spot of CURATED_SPOTS) {
+    if (isSpotSeasonallyClosed(spot, refDate)) continue;
     const rawFc = curatedForecastById ? curatedForecastById.get(spot.id) : null;
     if (!rawFc) continue;
 
@@ -316,7 +362,10 @@ function buildForecastCandidates(
       1500,
       Math.min(12600, Math.round((straightKm / 40.0) * 3600 + 900))
     );
-    const preFc = evaluateArrivalForecast(rawFc, refEpoch + estTravelSec);
+    const spotSunset = getSolarStatus(spot.lat, spot.lon, refDate).sunset_epoch;
+    const preFc = evaluateArrivalForecast(rawFc, refEpoch + estTravelSec, {
+      sunsetEpochSec: spotSunset,
+    });
     if (!preFc) continue;
 
     const sun10 = Math.round(((preFc.sun_min_h / 60) * 10) * 10) / 10;
@@ -332,6 +381,8 @@ function buildForecastCandidates(
       meteoswiss_path: spot.meteoswiss_path || null,
       ticket_type: spot.ticket_type,
       ticket_label: spot.ticket_label,
+      hike_min: spot.hike_min || 0,
+      hike_ascent_m: spot.hike_ascent_m || 0,
       vibe: spot.vibe,
       sun_min: sun10,
       effective_sun: sun10,
@@ -352,11 +403,15 @@ function buildForecastCandidates(
 }
 
 function buildForecastMapStations(curatedForecastById, mapEpoch) {
+  const mapDate = new Date(mapEpoch * 1000);
   const out = [];
   for (const spot of CURATED_SPOTS) {
     const rawFc = curatedForecastById ? curatedForecastById.get(spot.id) : null;
     if (!rawFc) continue;
-    const fc = evaluateArrivalForecast(rawFc, mapEpoch);
+    const spotSunset = getSolarStatus(spot.lat, spot.lon, mapDate).sunset_epoch;
+    const fc = evaluateArrivalForecast(rawFc, mapEpoch, {
+      sunsetEpochSec: spotSunset,
+    });
     if (!fc) continue;
     const sun10 = Math.round(((fc.sun_min_h / 60) * 10) * 10) / 10;
     out.push({
@@ -403,6 +458,8 @@ export function sanitizeItineraryLabels(itin, originLabel, destLabel) {
   return out;
 }
 
+const MIN_DAYLIGHT_BEFORE_SUNSET_SEC = 30 * 60;
+
 async function routeCandidate(
   cand,
   originLat,
@@ -419,7 +476,13 @@ async function routeCandidate(
   if (cand.is_dynamic_smn) {
     const nearest = await reverseGeocode(targetLat, targetLon);
     const distM = nearest.distance_m;
-    if (distM === null || distM === undefined || distM > 3500) return null;
+    if (distM === null || distM === undefined || distM > 1500) return null;
+    const stopElevM = await fetchElevation(nearest.lat, nearest.lon);
+    if (stopElevM !== null) {
+      if (Math.abs(cand.elevation_m - stopElevM) > 120) return null;
+    } else if (distM > 800) {
+      return null;
+    }
     sbbDest = nearest.station_name;
     targetLat = nearest.lat;
     targetLon = nearest.lon;
@@ -431,6 +494,7 @@ async function routeCandidate(
       frStationName: originStation,
       maxWalkS: 2400,
       departureEpoch,
+      allowOpendataFallback: !(cand.hike_min > 0),
     }),
     cand.is_dynamic_smn
       ? lookupMeteoSwissLinkForCoords(cand.lat, cand.lon).catch(() =>
@@ -538,7 +602,12 @@ async function routeBatch(
   refEpoch,
   maxMinutesFromNow = null,
   departureEpoch = null,
-  maxArrivalEpoch = null
+  maxArrivalEpoch = null,
+  {
+    enforceDestSunset = false,
+    minDaylightSec = MIN_DAYLIGHT_BEFORE_SUNSET_SEC,
+    stats = null,
+  } = {}
 ) {
   if (!pool.length) return [];
   const raw = await runWithConcurrency(pool, 3, (cand) =>
@@ -552,6 +621,7 @@ async function routeBatch(
       departureEpoch
     )
   );
+  const refDate = new Date(refEpoch * 1000);
   const results = raw.filter((res) => {
     if (!res) return false;
     if (
@@ -560,13 +630,16 @@ async function routeBatch(
     ) {
       return false;
     }
-    if (
-      maxArrivalEpoch !== null &&
-      res.itinerary &&
-      res.itinerary.end_epoch &&
-      res.itinerary.end_epoch > maxArrivalEpoch
-    ) {
+    const endEp = res.itinerary && res.itinerary.end_epoch;
+    if (maxArrivalEpoch !== null && endEp && endEp > maxArrivalEpoch) {
       return false;
+    }
+    if (enforceDestSunset && endEp) {
+      const destSunset = getSolarStatus(res.lat, res.lon, refDate).sunset_epoch;
+      if (destSunset && endEp > destSunset - minDaylightSec) {
+        if (stats) stats.sunsetRejected += 1;
+        return false;
+      }
     }
     return true;
   });
@@ -721,7 +794,14 @@ async function attachArrivalForecasts(
     const arrEp =
       (res.itinerary && res.itinerary.end_epoch) ||
       refEpoch + ((res.itinerary && res.itinerary.duration_s) || 0);
-    const fc = evaluateArrivalForecast(rawByIdx[idx], arrEp);
+    const spotSunset = getSolarStatus(
+      res.lat,
+      res.lon,
+      new Date(arrEp * 1000)
+    ).sunset_epoch;
+    const fc = evaluateArrivalForecast(rawByIdx[idx], arrEp, {
+      sunsetEpochSec: spotSunset,
+    });
     const adj = applyArrivalForecastAdjustment(res, fc);
     const candClearing =
       res.is_forecast_clearing || res.is_forecast_only
@@ -810,7 +890,9 @@ export async function findSunEscape({
       ? targetSolar.sunset_epoch - 25 * 60
       : null;
 
-    const originFc = evaluateArrivalForecast(originRawFc, nextDep.epoch + 1800);
+    const originFc = evaluateArrivalForecast(originRawFc, nextDep.epoch + 1800, {
+      sunsetEpochSec: targetSolar.sunset_epoch,
+    });
     const originWeather = {
       sun_min: originFc
         ? Math.round(((originFc.sun_min_h / 60) * 10) * 10) / 10
@@ -1061,43 +1143,25 @@ export async function findSunEscape({
     };
   }
 
-  const [rev, rawStations, forecastBatch] = await Promise.all([
-    reverseGeocode(lat, lon),
-    fetchLiveStations(),
-    simulateFog
-      ? Promise.resolve([])
-      : fetchIconChForecastBatch([{ lat, lon }, ...CURATED_SPOTS]),
-  ]);
-
-  const originRawFc = !simulateFog && forecastBatch.length ? forecastBatch[0] : null;
-  const curatedForecastById = new Map();
-  if (!simulateFog && forecastBatch.length === CURATED_SPOTS.length + 1) {
-    for (let i = 0; i < CURATED_SPOTS.length; i++) {
-      if (forecastBatch[i + 1]) {
-        curatedForecastById.set(CURATED_SPOTS[i].id, forecastBatch[i + 1]);
-      }
-    }
-  }
-
-  const originStation =
-    rev.station_name || `${lat.toFixed(4)},${lon.toFixed(4)}`;
-  const originLabel = (label || "").trim() || rev.name || originStation;
-  const origin = {
-    label: originLabel,
-    station_name: originStation,
-    lat: Math.round(lat * 1e5) / 1e5,
-    lon: Math.round(lon * 1e5) / 1e5,
-  };
-
-  const stations = simulateFog
-    ? applyFogSimulation(rawStations, 820.0)
-    : rawStations;
-  const obsTimes = stations.map((s) => s.obs_local).filter(Boolean);
-  const obsTimeLocal = obsTimes.length ? obsTimes.sort().pop() : "";
-  const compact = compactStations(stations);
-
   const solar = getSolarStatus(lat, lon, effectiveNow);
   if (!simulateFog && (solar.is_night || solar.too_close_to_sunset)) {
+    const trimmedLabel = (label || "").trim();
+    const revNight = trimmedLabel
+      ? null
+      : await reverseGeocode(lat, lon).catch(() => null);
+    const originStation =
+      (revNight && revNight.station_name) ||
+      trimmedLabel ||
+      `${lat.toFixed(4)},${lon.toFixed(4)}`;
+    const originLabel =
+      trimmedLabel || (revNight && revNight.name) || originStation;
+    const origin = {
+      label: originLabel,
+      station_name: originStation,
+      lat: Math.round(lat * 1e5) / 1e5,
+      lon: Math.round(lon * 1e5) / 1e5,
+    };
+
     let msg;
     if (solar.is_night && solar.next_day_is_today) {
       msg = `Es isch no Nacht! D'Sunne gaht hüt am ${
@@ -1117,17 +1181,50 @@ export async function findSunEscape({
     }
     return {
       status: "night",
-      simulate_fog: simulateFog,
+      simulate_fog: false,
       forecast_day: null,
-      obs_time_local: obsTimeLocal,
+      obs_time_local: "",
       origin,
       solar,
       message: msg,
-      stations: compact,
+      stations: [],
     };
   }
 
-  const originWeather = estimateOriginWeather(lat, lon, stations);
+  const [rev, originElevM, rawStations] = await Promise.all([
+    reverseGeocode(lat, lon),
+    fetchElevation(lat, lon),
+    fetchLiveStations(),
+  ]);
+
+  const originStation =
+    rev.station_name || `${lat.toFixed(4)},${lon.toFixed(4)}`;
+  const originLabel = (label || "").trim() || rev.name || originStation;
+  const origin = {
+    label: originLabel,
+    station_name: originStation,
+    lat: Math.round(lat * 1e5) / 1e5,
+    lon: Math.round(lon * 1e5) / 1e5,
+  };
+
+  const stations = simulateFog
+    ? applyFogSimulation(rawStations, 820.0)
+    : rawStations;
+  let obsTimeLocal = "";
+  let bestObsTs = "";
+  for (const s of stations) {
+    if (s.obs_ts_utc && s.obs_ts_utc >= bestObsTs) {
+      bestObsTs = s.obs_ts_utc;
+      obsTimeLocal = s.obs_local || obsTimeLocal;
+    }
+  }
+  if (!obsTimeLocal) {
+    const obsTimes = stations.map((s) => s.obs_local).filter(Boolean);
+    obsTimeLocal = obsTimes.length ? obsTimes[0] : "";
+  }
+  const compact = compactStations(stations);
+
+  const originWeather = estimateOriginWeather(lat, lon, stations, originElevM);
   const fogCeiling = estimateFogCeiling(stations);
 
   if (
@@ -1149,6 +1246,20 @@ export async function findSunEscape({
       message: `Lueg mol usem Fänschter — bi dir (${originLabel}) schiint d'Sunne grad scho (${Math.round(originWeather.sun_min)}/10 Min)! Oder willsch glich no wiiter ufe?`,
       stations: compact,
     };
+  }
+
+  const forecastBatch = simulateFog
+    ? []
+    : await fetchIconChForecastBatch([{ lat, lon }, ...CURATED_SPOTS]);
+
+  const originRawFc = !simulateFog && forecastBatch.length ? forecastBatch[0] : null;
+  const curatedForecastById = new Map();
+  if (!simulateFog && forecastBatch.length === CURATED_SPOTS.length + 1) {
+    for (let i = 0; i < CURATED_SPOTS.length; i++) {
+      if (forecastBatch[i + 1]) {
+        curatedForecastById.set(CURATED_SPOTS[i].id, forecastBatch[i + 1]);
+      }
+    }
   }
 
   const nowEpoch = effectiveNow.getTime() / 1000.0;
@@ -1183,6 +1294,7 @@ export async function findSunEscape({
     );
 
   const seenIds = new Set();
+  const sunsetStats = { sunsetRejected: 0 };
   async function tryStage(slice, maxMin) {
     const fresh = slice.filter((c) => !seenIds.has(c.id));
     fresh.forEach((c) => seenIds.add(c.id));
@@ -1194,7 +1306,10 @@ export async function findSunEscape({
       originStation,
       originLabel,
       nowEpoch,
-      maxMin
+      maxMin,
+      null,
+      null,
+      { enforceDestSunset: !simulateFog, stats: sunsetStats }
     );
   }
 
@@ -1258,6 +1373,22 @@ export async function findSunEscape({
         message: `Luut MeteoSchweiz ICON-CH söll's bi dir (${originLabel}) scho ca. am ${originClearing.local_time} sunnig werde (~${originClearing.sun_pct}% Sunne). Blib ruhig dihei!`,
         best: null,
         alternatives: [],
+        stations: compact,
+      };
+    }
+    if (!simulateFog && sunsetStats.sunsetRejected > 0) {
+      return {
+        status: "night",
+        simulate_fog: false,
+        forecast_day: null,
+        obs_time_local: obsTimeLocal,
+        origin,
+        origin_weather: originWeather,
+        fog_ceiling: fogCeiling,
+        solar: { ...solar, too_close_to_sunset: true },
+        message: `Für die sunnige Plätz langet's hüt leider nüm vor em Sunneundergang (ca. ${
+          solar.sunset_local || "bald"
+        }). Lueg scho mol, wo's morn sunnig wird!`,
         stations: compact,
       };
     }

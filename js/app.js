@@ -47,6 +47,7 @@ const state = {
   suggestions: [],
   activeSuggestionIdx: -1,
   quipTimer: null,
+  activeRequestId: 0,
 };
 
 const els = {
@@ -126,6 +127,7 @@ function startLoading(allowManualShortcut = false) {
 }
 
 function showManualLocation(noticeText = "") {
+  state.activeRequestId += 1;
   if (noticeText) {
     els.gpsNotice.textContent = noticeText;
     els.gpsNotice.hidden = false;
@@ -143,6 +145,7 @@ function requestGpsAndSearch() {
   }
 
   let settled = false;
+  const gpsReqId = ++state.activeRequestId;
   startLoading(true);
 
   els.btnCancelGps.onclick = () => {
@@ -153,7 +156,7 @@ function requestGpsAndSearch() {
 
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      if (settled) return;
+      if (settled || gpsReqId !== state.activeRequestId) return;
       settled = true;
       els.btnCancelGps.hidden = true;
       runEscapeSearch({
@@ -163,7 +166,7 @@ function requestGpsAndSearch() {
       });
     },
     (err) => {
-      if (settled) return;
+      if (settled || gpsReqId !== state.activeRequestId) return;
       settled = true;
       let msg = "Standort-Abfrag het nöd klappet – gib din Standort vo Hand ii.";
       if (err && err.code === 1) {
@@ -178,6 +181,7 @@ function requestGpsAndSearch() {
 }
 
 async function runEscapeSearch({ lat, lon, label, forceSearch = false }) {
+  const reqId = ++state.activeRequestId;
   state.lastOrigin = { lat, lon, label: label || "" };
   startLoading(false);
 
@@ -191,10 +195,12 @@ async function runEscapeSearch({ lat, lon, label, forceSearch = false }) {
       nextDay: state.nextDay,
       departureHour: state.nextDayHour,
     });
+    if (reqId !== state.activeRequestId) return;
     state.resultData = data;
     state.selectedCandidateId = data.best ? data.best.id : null;
     renderResults(data);
   } catch (err) {
+    if (reqId !== state.activeRequestId) return;
     showView("results");
     els.resultsContent.innerHTML = `
       <div class="sbb-panel status-card">
@@ -282,6 +288,7 @@ function renderConnectionCard(cand, isHero, forecastDay = null) {
 
   const tempTxt = cand.temp_c !== null && cand.temp_c !== undefined ? ` · ${escapeHtml(cand.temp_c)}°C` : "";
   const extraTag = cand.ticket_type === "extra" ? `<span class="conn-ticket-tag">Bergbahn Extra</span>` : "";
+  const hikeTag = cand.hike_ascent_m > 0 ? `<span class="conn-ticket-tag">+${escapeHtml(cand.hike_ascent_m)} hm</span>` : "";
 
   const fc = cand.arrival_forecast;
   const weatherLabel =
@@ -331,6 +338,7 @@ function renderConnectionCard(cand, isHero, forecastDay = null) {
           <h2 class="conn-dest-name">${escapeHtml(cand.name)}</h2>
           <span class="conn-elev">${escapeHtml(cand.elevation_m)} m</span>
           ${extraTag}
+          ${hikeTag}
         </div>
         <div class="conn-weather">
           ${ICONS.sun}
@@ -608,13 +616,12 @@ function renderMapContent() {
 
   (data.stations || []).forEach((s) => {
     const sun = s.sun_min;
-    const isSunny = sun !== null && sun >= 5.0;
+    if (sun === null || sun === undefined) return;
+    const isSunny = sun >= 5.0;
     const sunTxt =
       s.is_forecast || data.forecast_day
         ? `Prognose: ~${s.sun_pct ?? Math.round((sun || 0) * 10)}% Sunne`
-        : sun !== null
-        ? `Sunne: ${Math.round(sun)}/10 Min`
-        : "Sunne: k.A.";
+        : `Sunne: ${Math.round(sun)}/10 Min`;
     const tempTxt = s.temp_c !== null && s.temp_c !== undefined ? `${s.temp_c}°C` : "–";
     L.circleMarker([s.lat, s.lon], {
       radius: isSunny ? 6 : 4,

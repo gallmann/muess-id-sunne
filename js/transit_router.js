@@ -181,32 +181,90 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function httpGetJson(url, timeoutMs = 8000) {
-  const urlsToTry = [url];
-  for (const mirror of MOTIS_MIRRORS) {
-    if (url.startsWith(mirror)) {
-      const other = MOTIS_MIRRORS.find((m) => m !== mirror);
-      if (other) urlsToTry.push(url.replace(mirror, other));
-      break;
-    }
+const CIRCUIT_FAILURE_THRESHOLD = 2;
+const CIRCUIT_OPEN_MS = 60000;
+const _motisMirrorHealth = new Map();
+
+export function resetMotisCircuitBreaker() {
+  _motisMirrorHealth.clear();
+}
+
+export function _recordMotisMirrorOutcome(mirror, ok, nowMs = Date.now()) {
+  if (!mirror) return;
+  if (ok) {
+    _motisMirrorHealth.set(mirror, { failures: 0, openUntil: 0 });
+    return;
   }
+  const prev = _motisMirrorHealth.get(mirror) || { failures: 0, openUntil: 0 };
+  const failures = prev.failures + 1;
+  const openUntil =
+    failures >= CIRCUIT_FAILURE_THRESHOLD ? nowMs + CIRCUIT_OPEN_MS : prev.openUntil;
+  _motisMirrorHealth.set(mirror, { failures, openUntil });
+}
+
+export function _getMotisMirrorOrder(requestedUrl, nowMs = Date.now()) {
+  const matched = MOTIS_MIRRORS.find((m) => requestedUrl.startsWith(m)) || null;
+  if (!matched) {
+    return [{ url: requestedUrl, mirror: null }];
+  }
+  const ordered = [matched, ...MOTIS_MIRRORS.filter((m) => m !== matched)];
+  const healthy = ordered.filter((m) => {
+    const st = _motisMirrorHealth.get(m);
+    return !st || st.openUntil <= nowMs;
+  });
+  let selected;
+  if (healthy.length) {
+    selected = healthy;
+  } else {
+    selected = [...ordered]
+      .sort((a, b) => {
+        const ta = (_motisMirrorHealth.get(a) || {}).openUntil || 0;
+        const tb = (_motisMirrorHealth.get(b) || {}).openUntil || 0;
+        return ta - tb;
+      })
+      .slice(0, 1);
+  }
+  return selected.map((m) => ({
+    url: requestedUrl.replace(matched, m),
+    mirror: m,
+  }));
+}
+
+async function httpGetJson(url, timeoutMs = 8000) {
+  const attempts = _getMotisMirrorOrder(url);
 
   let lastErr = null;
-  for (let i = 0; i < urlsToTry.length; i++) {
+  for (let i = 0; i < attempts.length; i++) {
+    const { url: targetUrl, mirror } = attempts[i];
     if (i > 0) await sleep(200);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       // Plain GET with no custom headers to avoid CORS preflight
-      const resp = await fetch(urlsToTry[i], { signal: ctrl.signal });
+      const resp = await fetch(targetUrl, { signal: ctrl.signal });
       if (!resp.ok) {
         lastErr = new Error(`HTTP ${resp.status}`);
-        if (resp.status === 429 || resp.status >= 500) continue;
+        if (resp.status === 403 || resp.status === 429 || resp.status >= 500) {
+          _recordMotisMirrorOutcome(mirror, false);
+          continue;
+        }
         throw lastErr;
       }
-      return await resp.json();
+      const data = await resp.json();
+      _recordMotisMirrorOutcome(mirror, true);
+      return data;
     } catch (err) {
       lastErr = err;
+      if (mirror) {
+        const isHttp4xxNonRetry =
+          err instanceof Error &&
+          /^HTTP 4\d\d$/.test(err.message) &&
+          err.message !== "HTTP 403" &&
+          err.message !== "HTTP 429";
+        if (!isHttp4xxNonRetry) {
+          _recordMotisMirrorOutcome(mirror, false);
+        }
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -340,7 +398,7 @@ export async function geocodeSuggestions(query, limit = 7) {
 
   const out = results.slice(0, limit);
   if (out.length) {
-    GLOBAL_CACHE.set("geocode", cacheKey, out);
+    GLOBAL_CACHE.set("geocode", cacheKey, out, 86400 * 14);
   }
   return out;
 }
@@ -380,7 +438,7 @@ export async function reverseGeocode(lat, lon) {
         lat: stLat,
         lon: stLon,
       };
-      GLOBAL_CACHE.set("geocode", cacheKey, res);
+      GLOBAL_CACHE.set("geocode", cacheKey, res, 86400 * 14);
       return res;
     }
   } catch {
@@ -404,18 +462,23 @@ export function buildSbbAppLink(fromName, toName, dateYmd = "", timeHHMM = "") {
   return `https://a.sbbmobile.ch/timetable?${params}`;
 }
 
+const SWISS_ACRONYM_STOPS = new Set(["EPFL", "CERN", "ETH", "EMPA", "PSI", "FHNW", "HSR"]);
+
 export function isForeignOrAllCapsStop(name, stopId = "") {
   const s = String(name || "").trim();
   if (!s) return false;
   const id = String(stopId || "").trim().toLowerCase();
   if (/^(it|de|fr|at|eu)-/.test(id)) return true;
+  if (SWISS_ACRONYM_STOPS.has(s)) return false;
   return /[A-Z]{3}/.test(s) && s === s.toUpperCase();
 }
 
 export function classifyProductKind(mode, route) {
   if (mode === "WALK") return "walk";
   const r = String(route || "").trim().toUpperCase();
-  if (["AREAL_LIFT", "FUNICULAR", "CABLE_CAR", "GONDOLA"].includes(mode)) return "cable";
+  if (["AREAL_LIFT", "AERIAL_LIFT", "FUNICULAR", "CABLE_CAR", "GONDOLA"].includes(mode)) {
+    return "cable";
+  }
   if (mode === "FERRY") return "ferry";
   if (mode === "TRAM") return "tram";
   if (mode === "BUS" || mode === "COACH") return "bus";
@@ -679,10 +742,10 @@ async function planViaOpendata(frStation, toStation, departureEpoch = null) {
         } else {
           const cat = String((journey && journey.category) || "").toUpperCase();
           const num = String((journey && journey.number) || "").trim();
-          if (cat === "T" || cat === "TRAM") mode = "TRAM";
-          else if (["B", "BUS", "NFB", "PAG"].includes(cat)) mode = "BUS";
+          if (["T", "TRAM", "NFT"].includes(cat)) mode = "TRAM";
+          else if (["B", "BUS", "NFB", "PAG", "TX", "EV"].includes(cat)) mode = "BUS";
           else if (cat === "BAT" || cat === "SCHIFF") mode = "FERRY";
-          else if (["FUN", "GB", "PB", "SL", "LB"].includes(cat)) mode = "AREAL_LIFT";
+          else if (["FUN", "GB", "PB", "SL", "LB", "KB", "SB"].includes(cat)) mode = "AERIAL_LIFT";
           else mode = "RAIL";
           route =
             cat && num && !num.startsWith(cat)
@@ -738,12 +801,18 @@ export async function planTransitNow(
   frLon,
   toLat,
   toLon,
-  { sbbDestName = null, frStationName = null, maxWalkS = 2400, departureEpoch = null } = {}
+  {
+    sbbDestName = null,
+    frStationName = null,
+    maxWalkS = 2400,
+    departureEpoch = null,
+    allowOpendataFallback = true,
+  } = {}
 ) {
   const refEpoch = departureEpoch || Date.now() / 1000.0;
-  const bucket5m = Math.floor(refEpoch / 300);
   const cacheTtl = departureEpoch ? 1800 : 180;
-  const cacheKey = `v3:${frLat.toFixed(4)},${frLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}@${bucket5m}:w=${maxWalkS}`;
+  const depScope = departureEpoch ? `dep=${Math.floor(departureEpoch / 300)}` : "live";
+  const cacheKey = `v4:${frLat.toFixed(4)},${frLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}:${depScope}:w=${maxWalkS}:fb=${allowOpendataFallback ? 1 : 0}`;
   const cached = GLOBAL_CACHE.get("transit_now", cacheKey, cacheTtl);
   if (cached) return cached;
 
@@ -780,7 +849,7 @@ export async function planTransitNow(
       ],
       source: "walk",
     });
-    GLOBAL_CACHE.set("transit_now", cacheKey, res);
+    GLOBAL_CACHE.set("transit_now", cacheKey, res, cacheTtl);
     return res;
   }
 
@@ -798,28 +867,34 @@ export async function planTransitNow(
     const rawItins = data.itineraries || [];
     if (rawItins.length) {
       const parsed = rawItins.map(parseMotisItinerary);
-      const withinWalk = parsed.filter((it) => it.walk_s <= maxWalkS);
-      let pool = withinWalk.length ? withinWalk : parsed;
-      const soon = pool.filter((it) => it.start_epoch <= refEpoch + 3600);
-      if (soon.length) pool = soon;
-      pool.sort(
-        (a, b) =>
-          a.end_epoch - b.end_epoch ||
-          a.transfers - b.transfers ||
-          a.walk_s - b.walk_s
+      const withinWalk = parsed.filter(
+        (it) => it.post_walk_min * 60 <= maxWalkS && it.walk_s <= maxWalkS + 1800
       );
-      best = pool[0];
+      if (withinWalk.length) {
+        let pool = withinWalk;
+        const soon = pool.filter((it) => it.start_epoch <= refEpoch + 3600);
+        if (soon.length) pool = soon;
+        pool.sort(
+          (a, b) =>
+            a.end_epoch - b.end_epoch ||
+            a.transfers - b.transfers ||
+            a.walk_s - b.walk_s
+        );
+        best = pool[0];
+      }
     }
   } catch {
     best = null;
   }
 
-  if (!best && frStationName && sbbDestName) {
+  if (!best && allowOpendataFallback && frStationName && sbbDestName) {
     best = await planViaOpendata(frStationName, sbbDestName, departureEpoch);
   }
 
-  if (best && best.source !== "opendata") {
-    GLOBAL_CACHE.set("transit_now", cacheKey, best);
+  if (best) {
+    const storeTtl =
+      best.source === "opendata" ? Math.min(cacheTtl, 300) : cacheTtl;
+    GLOBAL_CACHE.set("transit_now", cacheKey, best, storeTtl);
   }
   return best;
 }

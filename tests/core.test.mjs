@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { CacheStore } from "../js/cache.js";
 import {
   applyFogSimulation,
   buildMeteoSwissLink,
@@ -17,19 +18,25 @@ import {
 import { CURATED_SPOTS } from "../js/spots.js";
 import {
   applyArrivalForecastAdjustment,
+  estimateOriginWeather,
   filterAndSortByArrivalForecast,
   findSunEscape,
   isOriginClearingFaster,
+  isSpotSeasonallyClosed,
   sanitizeItineraryLabels,
 } from "../js/sun_finder.js";
 import {
   buildSbbAppLink,
   buildSbbLink,
+  classifyProductKind,
   decodePolyline,
   fmtDuration,
   geocodeSuggestions,
   isForeignOrAllCapsStop,
   parseMotisItinerary,
+  resetMotisCircuitBreaker,
+  _getMotisMirrorOrder,
+  _recordMotisMirrorOutcome,
 } from "../js/transit_router.js";
 
 test("solar elevation distinguishes midday from midnight", () => {
@@ -447,6 +454,8 @@ test("live next-day findSunEscape evaluates tomorrow ICON-CH forecast and ÖV co
   });
   assert.equal(nightRes.status, "night");
   assert.equal(nightRes.solar.next_day_is_today, false);
+  assert.equal(nightRes.obs_time_local, "");
+  assert.equal(nightRes.stations.length, 0);
 
   const nextDayRes = await findSunEscape({
     lat: 47.37785,
@@ -715,6 +724,190 @@ test("filterAndSortByArrivalForecast drops fading spots when sunny or clearing o
     allFadingFallback.map((c) => c.id),
     ["smn_vab", "smn_sio"]
   );
+});
+
+test("CacheStore prunes stale keys on startup and evicts oldest on QuotaExceededError", () => {
+  const nowSec = Date.now() / 1000;
+  const backing = new Map([
+    [
+      "mis:v1:icon_ch:v2:47.37,8.54@2026-12-01T10:h10",
+      JSON.stringify({ updatedAt: nowSec - 14400, value: { old: true } }),
+    ],
+    [
+      "mis:v1:transit_now:v3:old",
+      JSON.stringify({ updatedAt: nowSec - 600, expiresAt: nowSec - 60, value: { old: 2 } }),
+    ],
+    [
+      "mis:v1:geocode:g1",
+      JSON.stringify({ updatedAt: nowSec - 500, expiresAt: nowSec + 3600, value: "oldest" }),
+    ],
+    [
+      "mis:v1:geocode:g2",
+      JSON.stringify({ updatedAt: nowSec - 400, expiresAt: nowSec + 3600, value: "second" }),
+    ],
+    [
+      "mis:v1:geocode:g3",
+      JSON.stringify({ updatedAt: nowSec - 200, expiresAt: nowSec + 3600, value: "third" }),
+    ],
+    [
+      "mis:v1:geocode:g4",
+      JSON.stringify({ updatedAt: nowSec - 100, expiresAt: nowSec + 3600, value: "newest" }),
+    ],
+  ]);
+
+  let maxItems = 10;
+  const mockStorage = {
+    get length() {
+      return backing.size;
+    },
+    key(i) {
+      return Array.from(backing.keys())[i] ?? null;
+    },
+    getItem(k) {
+      return backing.has(k) ? backing.get(k) : null;
+    },
+    setItem(k, v) {
+      if (!backing.has(k) && backing.size >= maxItems) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      backing.set(k, v);
+    },
+    removeItem(k) {
+      backing.delete(k);
+    },
+  };
+
+  const store = new CacheStore({ storage: mockStorage });
+  // Startup prune should remove the two expired/stale entries immediately
+  assert.equal(backing.size, 4);
+  assert.equal(store.get("icon_ch", "v2:47.37,8.54@2026-12-01T10:h10"), null);
+  assert.equal(store.get("transit_now", "v3:old"), null);
+  assert.equal(store.get("geocode", "g1"), "oldest");
+
+  // Trigger QuotaExceededError and verify oldest entries are evicted so the write persists
+  maxItems = 4;
+  store.set("elevation", "47.371,8.523", 413, 86400);
+  assert.equal(store.get("elevation", "47.371,8.523"), 413);
+  assert.equal(backing.has("mis:v1:geocode:g1"), false);
+  assert.equal(backing.get("mis:v1:geocode:g4") !== undefined, true);
+  assert.equal(JSON.parse(backing.get("mis:v1:elevation:47.371,8.523")).value, 413);
+});
+
+test("evaluateArrivalForecast filters night hours and normalizes partial sunset hour", () => {
+  const zEpoch = (h, m = 0) =>
+    Math.round(zurichDateTimeToUtc(2026, 12, 13, h, m).getTime() / 1000);
+  const sunsetEpoch = zEpoch(16, 35); // 35 min into the trailing [16:00, 17:00] hour
+
+  // Clear late afternoon: 28 min sun recorded during 35 min before sunset, then 0 after sunset
+  const clearLateFc = {
+    times_epoch: [zEpoch(16, 0), zEpoch(17, 0), zEpoch(18, 0)],
+    sun_min_h: [55, 28, 0],
+    cloud_pct: [10, 10, 10],
+    precip_mm: [0, 0, 0],
+    temp_c: [4, 3, 1],
+  };
+
+  const arrCloseToSunset = evaluateArrivalForecast(clearLateFc, zEpoch(16, 5), {
+    sunsetEpochSec: sunsetEpoch,
+  });
+  assert.equal(arrCloseToSunset.trend, "sunny");
+  assert.equal(arrCloseToSunset.sun_min_h, 48);
+
+  const cloudyLateFc = {
+    times_epoch: [zEpoch(16, 0), zEpoch(17, 0), zEpoch(18, 0)],
+    sun_min_h: [0, 0, 0],
+    cloud_pct: [95, 95, 95],
+    precip_mm: [0, 0, 0],
+    temp_c: [1, 0.5, 0],
+  };
+  const arrCloudy = evaluateArrivalForecast(cloudyLateFc, zEpoch(16, 5), {
+    sunsetEpochSec: sunsetEpoch,
+  });
+  assert.equal(arrCloudy.trend, "fading");
+  assert.equal(arrCloudy.sun_min_h, 0);
+});
+
+test("estimateOriginWeather separates foggy valley origin from sunny nearby peak", () => {
+  const stations = [
+    { abbr: "KLO", name: "Zürich Flughafen", lat: 47.48, lon: 8.536, elevation_m: 426, sun_min: 0, temp_c: 1.5, humidity_pct: 95, precip_mm: 0 },
+    { abbr: "REH", name: "Zürich Affoltern", lat: 47.428, lon: 8.518, elevation_m: 444, sun_min: 0, temp_c: 1.2, humidity_pct: 96, precip_mm: 0 },
+    { abbr: "UEB", name: "Uetliberg", lat: 47.3502, lon: 8.4914, elevation_m: 854, sun_min: 10, temp_c: 7.0, humidity_pct: 42, precip_mm: 0 },
+  ];
+
+  const valley = estimateOriginWeather(47.37, 8.51, stations, 415);
+  assert.ok(valley.sun_min <= 0.5, `Expected foggy valley sun_min <= 0.5, got ${valley.sun_min}`);
+
+  const peak = estimateOriginWeather(47.351, 8.492, stations, 860);
+  assert.ok(peak.sun_min >= 9.5, `Expected sunny peak sun_min >= 9.5, got ${peak.sun_min}`);
+});
+
+test("CURATED_SPOTS Tier 1 fixes and seasonal winter closure filter", () => {
+  const byId = Object.fromEntries(CURATED_SPOTS.map((s) => [s.id, s]));
+
+  assert.equal(byId.saentis.sbb_station, "Säntis");
+  assert.ok(Math.abs(byId.saentis.lat - 47.2493) < 0.005);
+  assert.ok(Math.abs(byId.saentis.lon - 9.3421) < 0.005);
+  assert.equal(byId.ebenalp.sbb_station, "Ebenalp");
+  assert.equal(byId.kronberg.sbb_station, "Kronberg");
+  assert.equal(byId.sattel_hochstuckli.sbb_station, "Sattel Mostelberg (Bergstat.)");
+  assert.equal(byId.monte_generoso.sbb_station, "Monte Generoso Vetta");
+  assert.equal(byId.bachtel.sbb_station, "Wernetshausen, Dorf");
+  assert.ok(byId.bachtel.hike_min > 0 && byId.bachtel.hike_ascent_m > 0);
+  assert.ok(byId.hoernli.hike_min > 0 && byId.napf.hike_ascent_m > 400);
+  assert.ok(!byId.flumserberg.ticket_label.includes("GA inkl. (SeeJet"));
+
+  const decDate = new Date("2026-12-13T10:00:00Z");
+  const julDate = new Date("2026-07-15T10:00:00Z");
+  assert.equal(isSpotSeasonallyClosed(byId.stanserhorn, decDate), true);
+  assert.equal(isSpotSeasonallyClosed(byId.stanserhorn, julDate), false);
+  assert.equal(isSpotSeasonallyClosed(byId.monte_generoso, decDate), true);
+  assert.equal(isSpotSeasonallyClosed(byId.monte_generoso, julDate), false);
+  assert.equal(isSpotSeasonallyClosed(byId.uetliberg, decDate), false);
+});
+
+test("classifyProductKind, Swiss stop acronym allowlist, and MOTIS circuit breaker", () => {
+  assert.equal(classifyProductKind("AREAL_LIFT", "2730"), "cable");
+  assert.equal(classifyProductKind("AERIAL_LIFT", "2730"), "cable");
+  assert.equal(isForeignOrAllCapsStop("EPFL"), false);
+  assert.equal(isForeignOrAllCapsStop("CERN"), false);
+  assert.equal(isForeignOrAllCapsStop("ETH"), false);
+  assert.equal(isForeignOrAllCapsStop("ZUERICH HB", "ch_8503000"), true);
+
+  resetMotisCircuitBreaker();
+  try {
+    const reqUrl = "https://api.transitous.org/api/v1/plan?fromPlace=47,8";
+    const t0 = 1_000_000;
+    assert.deepEqual(
+      _getMotisMirrorOrder(reqUrl, t0).map((x) => x.mirror),
+      ["https://api.transitous.org", "https://europe.motis-project.de"]
+    );
+
+    // 1 failure keeps mirror healthy
+    _recordMotisMirrorOutcome("https://api.transitous.org", false, t0);
+    assert.equal(_getMotisMirrorOrder(reqUrl, t0 + 1000).length, 2);
+
+    // 2nd failure trips circuit breaker -> skips first mirror for 60s
+    _recordMotisMirrorOutcome("https://api.transitous.org", false, t0 + 2000);
+    assert.deepEqual(
+      _getMotisMirrorOrder(reqUrl, t0 + 5000).map((x) => x.mirror),
+      ["https://europe.motis-project.de"]
+    );
+
+    // Cooldown expiry re-enables first mirror
+    assert.deepEqual(
+      _getMotisMirrorOrder(reqUrl, t0 + 70000).map((x) => x.mirror),
+      ["https://api.transitous.org", "https://europe.motis-project.de"]
+    );
+
+    // Tripping both mirrors falls back to a single half-open probe
+    _recordMotisMirrorOutcome("https://europe.motis-project.de", false, t0 + 3000);
+    _recordMotisMirrorOutcome("https://europe.motis-project.de", false, t0 + 4000);
+    assert.equal(_getMotisMirrorOrder(reqUrl, t0 + 5000).length, 1);
+  } finally {
+    resetMotisCircuitBreaker();
+  }
 });
 
 

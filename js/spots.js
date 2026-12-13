@@ -69,12 +69,14 @@ export const CURATED_SPOTS = [
     "elevation_m": 1115,
     "lat": 47.2947,
     "lon": 8.8861,
-    "sbb_station": "Orn",
+    "sbb_station": "Wernetshausen, Dorf",
     "smn_station": null,
     "meteoswiss_path": "bachtel-hinwil",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
-    "vibe": "1115m Panorama über em Oberland – knapp 30 Min ufe laufe."
+    "hike_min": 45,
+    "hike_ascent_m": 375,
+    "vibe": "1115m Panorama über em Oberland – ca. 45 Min ufe laufe."
   },
   {
     "id": "hoernli",
@@ -84,11 +86,13 @@ export const CURATED_SPOTS = [
     "elevation_m": 1133,
     "lat": 47.3708,
     "lon": 8.9416,
-    "sbb_station": "Steg im Tösstal",
+    "sbb_station": "Steg im Tösstal, Bahnhof",
     "smn_station": "HOE",
     "meteoswiss_path": "hoernli",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
+    "hike_min": 75,
+    "hike_ascent_m": 438,
     "vibe": "Zürcher Oberland-Klassiker mit eigeter Wetterstation & Bergbeiz."
   },
   {
@@ -104,6 +108,8 @@ export const CURATED_SPOTS = [
     "meteoswiss_path": "laegern",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
+    "hike_min": 35,
+    "hike_ascent_m": 228,
     "vibe": "Lägern-Grat im Norde – perfekt vo Züri und Schaffhuuse us."
   },
   {
@@ -164,6 +170,8 @@ export const CURATED_SPOTS = [
     "meteoswiss_path": "siblingen/8225",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
+    "hike_min": 40,
+    "hike_ascent_m": 285,
     "vibe": "Schaffhuuser Sunnebalkon – ca. 35 Min spazierä ab Siblinge."
   },
   {
@@ -179,6 +187,8 @@ export const CURATED_SPOTS = [
     "meteoswiss_path": "schleitheim/8226",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
+    "hike_min": 50,
+    "hike_ascent_m": 304,
     "vibe": "Höchschti Randehöchi vo Schaffhuuse – wit obe überem Chläggi."
   },
   {
@@ -194,6 +204,8 @@ export const CURATED_SPOTS = [
     "meteoswiss_path": "stein-am-rhein/8260",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
+    "hike_min": 30,
+    "hike_ascent_m": 180,
     "vibe": "Steile Rebwäg ab Stein am Rhein – lohnende Blick über de Untersee."
   },
   {
@@ -292,9 +304,9 @@ export const CURATED_SPOTS = [
     "canton": "SZ",
     "region": "north",
     "elevation_m": 1191,
-    "lat": 47.0811,
-    "lon": 8.6369,
-    "sbb_station": "Sattel-Aegeri",
+    "lat": 47.0675,
+    "lon": 8.6499,
+    "sbb_station": "Sattel Mostelberg (Bergstat.)",
     "smn_station": null,
     "meteoswiss_path": "mostelegg",
     "ticket_type": "extra",
@@ -374,6 +386,7 @@ export const CURATED_SPOTS = [
     "meteoswiss_path": "stanserhorn",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (CabriO)",
+    "closed_months": [12, 1, 2, 3],
     "vibe": "CabriO-Bahn uf 1850m – Fahrtwind inklusive!"
   },
   {
@@ -419,6 +432,8 @@ export const CURATED_SPOTS = [
     "meteoswiss_path": "napf",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
+    "hike_min": 110,
+    "hike_ascent_m": 536,
     "vibe": "Emmentaler/Luzerner Grenzberg – für echti Wanderer."
   },
   {
@@ -457,14 +472,14 @@ export const CURATED_SPOTS = [
     "canton": "SG",
     "region": "north",
     "elevation_m": 1400,
-    "lat": 47.0914,
-    "lon": 9.2603,
+    "lat": 47.0938,
+    "lon": 9.2809,
     "sbb_station": "Flumserberg Tannenboden",
     "smn_station": null,
     "meteoswiss_path": "flumserberg-tannenbodenalp/8898",
     "ticket_type": "ga",
-    "ticket_label": "GA inkl. (SeeJet/Bus)",
-    "vibe": "1400m direkt ab Unterterzen – null Chrampf, sofort Sunne."
+    "ticket_label": "GA inkl. (Bus); SeeJet extra",
+    "vibe": "1400m uf em Tannenboden – per PostAuto ab Flums/Sargans mit GA oder SeeJet ab Unterterzen."
   },
   {
     "id": "braunwald",
@@ -489,7 +504,7 @@ export const CURATED_SPOTS = [
     "elevation_m": 1663,
     "lat": 47.2917,
     "lon": 9.3289,
-    "sbb_station": "Jakobsbad",
+    "sbb_station": "Kronberg",
     "smn_station": null,
     "meteoswiss_path": "kronberg",
     "ticket_type": "extra",
@@ -498,13 +513,13 @@ export const CURATED_SPOTS = [
   },
   {
     "id": "ebenalp",
-    "name": "Wasserauen / Ebenalp",
+    "name": "Ebenalp",
     "canton": "AI",
     "region": "north",
     "elevation_m": 1640,
-    "lat": 47.2869,
-    "lon": 9.4272,
-    "sbb_station": "Wasserauen",
+    "lat": 47.2847,
+    "lon": 9.4116,
+    "sbb_station": "Ebenalp",
     "smn_station": null,
     "meteoswiss_path": "ebenalp-ai-",
     "ticket_type": "extra",
@@ -513,13 +528,13 @@ export const CURATED_SPOTS = [
   },
   {
     "id": "saentis",
-    "name": "Säntis (Schwägalp)",
+    "name": "Säntis",
     "canton": "AI",
     "region": "north",
     "elevation_m": 2502,
-    "lat": 47.2556,
-    "lon": 9.3178,
-    "sbb_station": "Schwägalp, Säntis-Schwebebahn",
+    "lat": 47.2493,
+    "lon": 9.3421,
+    "sbb_station": "Säntis",
     "smn_station": "SAE",
     "meteoswiss_path": "saentis",
     "ticket_type": "extra",
@@ -624,11 +639,12 @@ export const CURATED_SPOTS = [
     "elevation_m": 1600,
     "lat": 45.9275,
     "lon": 9.0178,
-    "sbb_station": "Capolago-Riva S. Vitale",
+    "sbb_station": "Monte Generoso Vetta",
     "smn_station": "GEN",
     "meteoswiss_path": "monte-generoso",
     "ticket_type": "extra",
     "ticket_label": "Extra-Ticket (Zahnradbahn)",
+    "closed_months": [11, 12, 1, 2, 3],
     "vibe": "Gipfel ganz im Süde – Blick bis uf Mailand."
   },
   {
