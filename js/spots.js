@@ -11,6 +11,7 @@ export const CURATED_SPOTS = [
     "lon": 8.4914,
     "sbb_station": "Uetliberg",
     "smn_station": "UEB",
+    "meteoswiss_path": "uetliberg/8143",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "De Klassiker überem Zürcher Näbelmeer – S10 direkt ufe Gipfel."
@@ -25,6 +26,7 @@ export const CURATED_SPOTS = [
     "lon": 8.5082,
     "sbb_station": "Felsenegg",
     "smn_station": null,
+    "meteoswiss_path": "stallikon/8143",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Mit de Luftseilbahn vo Adliswil i 5 Minute id Sunne."
@@ -39,6 +41,7 @@ export const CURATED_SPOTS = [
     "lon": 8.5236,
     "sbb_station": "Albispasshöhe",
     "smn_station": null,
+    "meteoswiss_path": "langnau-am-albis/8135",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Sunneterrasse uf em Albisgrat – grad näbed de Bus-Haltestell."
@@ -53,6 +56,7 @@ export const CURATED_SPOTS = [
     "lon": 8.6725,
     "sbb_station": "Meilen, Vorderer Pfannenstiel",
     "smn_station": null,
+    "meteoswiss_path": "meilen/8706",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Hoch über em Zürisee – churze Spaziergang zum Turm."
@@ -67,6 +71,7 @@ export const CURATED_SPOTS = [
     "lon": 8.8861,
     "sbb_station": "Orn",
     "smn_station": null,
+    "meteoswiss_path": "bachtel-hinwil",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "1115m Panorama über em Oberland – knapp 30 Min ufe laufe."
@@ -81,6 +86,7 @@ export const CURATED_SPOTS = [
     "lon": 8.9416,
     "sbb_station": "Steg im Tösstal",
     "smn_station": "HOE",
+    "meteoswiss_path": "hoernli",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Zürcher Oberland-Klassiker mit eigeter Wetterstation & Bergbeiz."
@@ -95,6 +101,7 @@ export const CURATED_SPOTS = [
     "lon": 8.4383,
     "sbb_station": "Regensberg, Dorf",
     "smn_station": "LAE",
+    "meteoswiss_path": "laegern",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Lägern-Grat im Norde – perfekt vo Züri und Schaffhuuse us."
@@ -109,6 +116,7 @@ export const CURATED_SPOTS = [
     "lon": 8.9189,
     "sbb_station": "Ghöch",
     "smn_station": null,
+    "meteoswiss_path": "fischenthal/8497",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Uf fast 1000m mit em PostAuto – null Umwäg is Liecht."
@@ -123,6 +131,7 @@ export const CURATED_SPOTS = [
     "lon": 8.7436,
     "sbb_station": "Kyburg, Dorf",
     "smn_station": null,
+    "meteoswiss_path": "kyburg/8314",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Schlossblick über d'Töss – bi tüüfem Näbel oft scho drüber."
@@ -137,6 +146,7 @@ export const CURATED_SPOTS = [
     "lon": 8.7311,
     "sbb_station": "Winterthur, Breite",
     "smn_station": null,
+    "meteoswiss_path": "winterthur/8400",
     "ticket_type": "ga_zvv",
     "ticket_label": "GA / ZVV inkl.",
     "vibe": "Winthi-Huusberg für wenn de Näbel nur ganz tüüf hängt."
@@ -151,6 +161,7 @@ export const CURATED_SPOTS = [
     "lon": 8.5322,
     "sbb_station": "Siblingen, Dorf",
     "smn_station": null,
+    "meteoswiss_path": "siblingen/8225",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
     "vibe": "Schaffhuuser Sunnebalkon – ca. 35 Min spazierä ab Siblinge."
@@ -165,6 +176,7 @@ export const CURATED_SPOTS = [
     "lon": 8.5356,
     "sbb_station": "Beggingen, Dorf",
     "smn_station": null,
+    "meteoswiss_path": "schleitheim/8226",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
     "vibe": "Höchschti Randehöchi vo Schaffhuuse – wit obe überem Chläggi."
@@ -179,6 +191,7 @@ export const CURATED_SPOTS = [
     "lon": 8.8586,
     "sbb_station": "Stein am Rhein",
     "smn_station": null,
+    "meteoswiss_path": "stein-am-rhein/8260",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
     "vibe": "Steile Rebwäg ab Stein am Rhein – lohnende Blick über de Untersee."
@@ -193,6 +206,7 @@ export const CURATED_SPOTS = [
     "lon": 9.0239,
     "sbb_station": "Salen-Reutenen",
     "smn_station": "HAI",
+    "meteoswiss_path": "hoerhausen/8507",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
     "vibe": "Thurgauer Seerücke mit eigener MeteoSchweiz-Station."
@@ -207,6 +221,7 @@ export const CURATED_SPOTS = [
     "lon": 9.1069,
     "sbb_station": "Ottoberg",
     "smn_station": null,
+    "meteoswiss_path": "ottoberg/8561",
     "ticket_type": "ga",
     "ticket_label": "GA / Ostwind inkl.",
     "vibe": "Sunnigi Rebhäng über Wiifelde – ideal für en zügige Spaziergang."
@@ -221,6 +236,7 @@ export const CURATED_SPOTS = [
     "lon": 8.5403,
     "sbb_station": "Zugerberg",
     "smn_station": null,
+    "meteoswiss_path": "zugerberg/6300",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Standseilbahn direkt uf 925m – praktisch und meist sunnig."
@@ -235,6 +251,7 @@ export const CURATED_SPOTS = [
     "lon": 8.4664,
     "sbb_station": "Rigi Kaltbad-First",
     "smn_station": null,
+    "meteoswiss_path": "rigi-kaltbad/6356",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (Rigi Bahnen)",
     "vibe": "Königin vo de Bärge mit GA gratis – garantiert über fast jedem Näbel."
@@ -249,6 +266,7 @@ export const CURATED_SPOTS = [
     "lon": 8.4853,
     "sbb_station": "Rigi Kulm",
     "smn_station": null,
+    "meteoswiss_path": "rigi-kulm",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (Rigi Bahnen)",
     "vibe": "1797m mit Zahnradbahn – wenn d'Rigi im Näbel isch, wird's schwierig."
@@ -263,6 +281,7 @@ export const CURATED_SPOTS = [
     "lon": 8.6636,
     "sbb_station": "Stoos SZ",
     "smn_station": null,
+    "meteoswiss_path": "stoos-sz/6433",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (Standseilbahn)",
     "vibe": "Mit de steilste Standseilbahn vo de Wält direkt id Sunne."
@@ -277,6 +296,7 @@ export const CURATED_SPOTS = [
     "lon": 8.6369,
     "sbb_station": "Sattel-Aegeri",
     "smn_station": null,
+    "meteoswiss_path": "mostelegg",
     "ticket_type": "extra",
     "ticket_label": "Extra-Ticket (Drehgondel)",
     "vibe": "Dräigondelbahn ufe Mostelberg – schnäll obe überem Näbel."
@@ -291,6 +311,7 @@ export const CURATED_SPOTS = [
     "lon": 8.7447,
     "sbb_station": "Einsiedeln",
     "smn_station": "EIN",
+    "meteoswiss_path": "einsiedeln/8840",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Hochtal uf 911m – oft sunnig, wenn de Zürisee no graue Suppe het."
@@ -305,6 +326,7 @@ export const CURATED_SPOTS = [
     "lon": 8.7653,
     "sbb_station": "Feusisberg, St. Meinrad",
     "smn_station": null,
+    "meteoswiss_path": "feusisberg/8835",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Ussicht uf de Zürisee und Sihlsee – fascht immer obe druf."
@@ -319,6 +341,7 @@ export const CURATED_SPOTS = [
     "lon": 8.6628,
     "sbb_station": "Raten",
     "smn_station": null,
+    "meteoswiss_path": "raten",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "1077m direkt per Bus – Gottschalkenberg grad näbedra."
@@ -333,6 +356,7 @@ export const CURATED_SPOTS = [
     "lon": 8.2522,
     "sbb_station": "Pilatus Kulm",
     "smn_station": "PIL",
+    "meteoswiss_path": "pilatus-kulm/6010",
     "ticket_type": "extra",
     "ticket_label": "Extra-Ticket (Pilatusbahn)",
     "vibe": "2106m – hoch überem Zentralschwiizer Näbeldeckel."
@@ -347,6 +371,7 @@ export const CURATED_SPOTS = [
     "lon": 8.3403,
     "sbb_station": "Stanserhorn",
     "smn_station": null,
+    "meteoswiss_path": "stanserhorn",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (CabriO)",
     "vibe": "CabriO-Bahn uf 1850m – Fahrtwind inklusive!"
@@ -361,6 +386,7 @@ export const CURATED_SPOTS = [
     "lon": 8.4044,
     "sbb_station": "Engelberg",
     "smn_station": "ENG",
+    "meteoswiss_path": "engelberg/6390",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Sunneloch im Obwaldner Hochtal – direkt mit em Zug."
@@ -375,6 +401,7 @@ export const CURATED_SPOTS = [
     "lon": 8.5872,
     "sbb_station": "Seelisberg, Bahnhof",
     "smn_station": null,
+    "meteoswiss_path": "seelisberg/6377",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Sonnenterrasse überem Urnersee – Schiff + Standseilbahn."
@@ -389,6 +416,7 @@ export const CURATED_SPOTS = [
     "lon": 7.9347,
     "sbb_station": "Luthern Bad",
     "smn_station": "NAP",
+    "meteoswiss_path": "napf",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Emmentaler/Luzerner Grenzberg – für echti Wanderer."
@@ -403,6 +431,7 @@ export const CURATED_SPOTS = [
     "lon": 8.9942,
     "sbb_station": "Atzmännig, Schutt",
     "smn_station": null,
+    "meteoswiss_path": "rueeterswil/8735",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (Bus)",
     "vibe": "Goldinger Tal uf 830m – schöö ruhig und schnell erreicht."
@@ -417,6 +446,7 @@ export const CURATED_SPOTS = [
     "lon": 9.1667,
     "sbb_station": "Amden, Arvenbüel",
     "smn_station": null,
+    "meteoswiss_path": "amden/8873",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Hoch überem Walesee uf 1250m – fascht immer sunneverwöhnt."
@@ -431,6 +461,7 @@ export const CURATED_SPOTS = [
     "lon": 9.2603,
     "sbb_station": "Flumserberg Tannenboden",
     "smn_station": null,
+    "meteoswiss_path": "flumserberg-tannenbodenalp/8898",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (SeeJet/Bus)",
     "vibe": "1400m direkt ab Unterterzen – null Chrampf, sofort Sunne."
@@ -445,6 +476,7 @@ export const CURATED_SPOTS = [
     "lon": 9.0003,
     "sbb_station": "Braunwald",
     "smn_station": null,
+    "meteoswiss_path": "braunwald/8784",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (Standseilbahn)",
     "vibe": "Autofreii Glarner Sunneterrasse uf 1256m."
@@ -459,6 +491,7 @@ export const CURATED_SPOTS = [
     "lon": 9.3289,
     "sbb_station": "Jakobsbad",
     "smn_station": null,
+    "meteoswiss_path": "kronberg",
     "ticket_type": "extra",
     "ticket_label": "Extra-Ticket (Luftseilbahn)",
     "vibe": "Appenzeller Ussichtsgipfel – churzi Seilbahnfahrt ab Jakobsbad."
@@ -473,6 +506,7 @@ export const CURATED_SPOTS = [
     "lon": 9.4272,
     "sbb_station": "Wasserauen",
     "smn_station": null,
+    "meteoswiss_path": "ebenalp-ai-",
     "ticket_type": "extra",
     "ticket_label": "Extra-Ticket (Luftseilbahn)",
     "vibe": "Alpstein-Klassiker ab Wasserauen – Wildchirchli inklusive."
@@ -487,6 +521,7 @@ export const CURATED_SPOTS = [
     "lon": 9.3178,
     "sbb_station": "Schwägalp, Säntis-Schwebebahn",
     "smn_station": "SAE",
+    "meteoswiss_path": "saentis",
     "ticket_type": "extra",
     "ticket_label": "Extra-Ticket (Schwebebahn)",
     "vibe": "2502m – wenn de Säntis im Näbel steckt, isch Weltuntergang."
@@ -501,6 +536,7 @@ export const CURATED_SPOTS = [
     "lon": 9.5322,
     "sbb_station": "Heiden",
     "smn_station": null,
+    "meteoswiss_path": "heiden/9410",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (Rorschach-Heiden)",
     "vibe": "Zahnradbahn ab Rorschach – hoch überem Bodesee-Näbel."
@@ -515,6 +551,7 @@ export const CURATED_SPOTS = [
     "lon": 9.5419,
     "sbb_station": "Oberegg, St. Anton",
     "smn_station": null,
+    "meteoswiss_path": "oberegg/9413",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Uf 1105m mit PostAuto – Blick über s'Rhiintal und de Bodesee."
@@ -529,6 +566,7 @@ export const CURATED_SPOTS = [
     "lon": 9.6394,
     "sbb_station": "Seewis Dorf, Bühelstrasse",
     "smn_station": null,
+    "meteoswiss_path": "seewis-dorf/7212",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Sunnigi Prättigauer Terrasse uf 950m – ideal für en Kafi bi de Gallmanns."
@@ -543,6 +581,7 @@ export const CURATED_SPOTS = [
     "lon": 8.8017,
     "sbb_station": "Locarno",
     "smn_station": "OTL",
+    "meteoswiss_path": "locarno/6600",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Sunnestube im Tessin – Palmen statt Winterjacke."
@@ -557,6 +596,7 @@ export const CURATED_SPOTS = [
     "lon": 8.9469,
     "sbb_station": "Lugano",
     "smn_station": "LUG",
+    "meteoswiss_path": "lugano/6900",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Espresso am Lago di Lugano, während dihei de Näbel druckt."
@@ -571,6 +611,7 @@ export const CURATED_SPOTS = [
     "lon": 9.0297,
     "sbb_station": "Bellinzona",
     "smn_station": null,
+    "meteoswiss_path": "bellinzona/6500",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Schnellschti Tessin-Verbindig dur de Gotthard-Basistunnel."
@@ -585,6 +626,7 @@ export const CURATED_SPOTS = [
     "lon": 9.0178,
     "sbb_station": "Capolago-Riva S. Vitale",
     "smn_station": "GEN",
+    "meteoswiss_path": "monte-generoso",
     "ticket_type": "extra",
     "ticket_label": "Extra-Ticket (Zahnradbahn)",
     "vibe": "Gipfel ganz im Süde – Blick bis uf Mailand."
@@ -599,6 +641,7 @@ export const CURATED_SPOTS = [
     "lon": 9.8211,
     "sbb_station": "Davos Platz",
     "smn_station": "DAV",
+    "meteoswiss_path": "davos-platz/7270",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (RhB)",
     "vibe": "1560m im Landwassertal – meist kristallklari Bergluft."
@@ -613,6 +656,7 @@ export const CURATED_SPOTS = [
     "lon": 9.6794,
     "sbb_station": "Arosa",
     "smn_station": "ARO",
+    "meteoswiss_path": "arosa/7050",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (RhB)",
     "vibe": "Gemütlichi RhB-Fahrt vo Chur uf 1775m id Sunne."
@@ -627,6 +671,7 @@ export const CURATED_SPOTS = [
     "lon": 9.8464,
     "sbb_station": "St. Moritz",
     "smn_station": "SAM",
+    "meteoswiss_path": "st-moritz/7500",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (RhB)",
     "vibe": "Engadiner Champagnerklima – wit wäg, aber fascht immer blau."
@@ -641,6 +686,7 @@ export const CURATED_SPOTS = [
     "lon": 9.2867,
     "sbb_station": "Flims Waldhaus, Caumasee",
     "smn_station": null,
+    "meteoswiss_path": "flims-waldhaus/7018",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Surselva-Sunne uf 1100m – oft frei, wenn s'Unterland schläft."
@@ -655,6 +701,7 @@ export const CURATED_SPOTS = [
     "lon": 7.3592,
     "sbb_station": "Sion",
     "smn_station": "SIO",
+    "meteoswiss_path": "sion/1950",
     "ticket_type": "ga",
     "ticket_label": "GA inkl.",
     "vibe": "Sunnehauptstadt vom Wallis – meistens über 300 Sunnetäg im Jahr."
@@ -669,6 +716,7 @@ export const CURATED_SPOTS = [
     "lon": 7.4792,
     "sbb_station": "Montana-Gare",
     "smn_station": "MVE",
+    "meteoswiss_path": "crans-montana/3963",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (SMC)",
     "vibe": "Walliser Südhang uf 1500m – viel Vitamin D garantiert."
@@ -683,6 +731,7 @@ export const CURATED_SPOTS = [
     "lon": 7.7481,
     "sbb_station": "Zermatt",
     "smn_station": "ZER",
+    "meteoswiss_path": "zermatt/3920",
     "ticket_type": "ga",
     "ticket_label": "GA inkl. (MGB)",
     "vibe": "Wenn gar nüüt meh hilft: ab is Mattertal."

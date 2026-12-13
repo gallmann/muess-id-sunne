@@ -268,69 +268,6 @@ function renderPearlChain(segments) {
   `;
 }
 
-function renderTimeline(legs) {
-  if (!legs || !legs.length) return "";
-  const rows = legs
-    .map((leg) => {
-      if (leg.mode === "WALK") {
-        const distPart = leg.distance_m ? ` (${leg.distance_m} m)` : "";
-        if (leg.is_transfer) {
-          const trackNote =
-            leg.from_track && leg.to_track && leg.from_track !== leg.to_track
-              ? ` · Gl. ${escapeHtml(leg.from_track)} → Gl. ${escapeHtml(leg.to_track)}`
-              : "";
-          return `
-            <div class="tl-walk-row">
-              <span class="tl-time-muted">${escapeHtml(leg.duration_str)}</span>
-              <span class="tl-rail-col"><span class="tl-line-dotted"></span></span>
-              <span class="tl-walk-text">${ICONS.walk}<span>Umstiige${trackNote}${escapeHtml(distPart)}</span></span>
-              <span></span>
-            </div>
-          `;
-        }
-        return `
-          <div class="tl-walk-row">
-            <span class="tl-time-muted">${escapeHtml(leg.dep_time)}</span>
-            <span class="tl-rail-col"><span class="tl-line-dotted"></span></span>
-            <span class="tl-walk-text">${ICONS.walk}<span>${escapeHtml(leg.duration_str)} z'Fuess${escapeHtml(distPart)} bis <strong>${escapeHtml(leg.to)}</strong></span></span>
-            <span></span>
-          </div>
-        `;
-      }
-
-      const isLd = leg.product_kind === "long_distance";
-      const fromTrack = leg.from_track ? `Gl. ${escapeHtml(leg.from_track)}` : "";
-      const toTrack = leg.to_track ? `Gl. ${escapeHtml(leg.to_track)}` : "";
-      const badge = renderSbbBadge({
-        route: leg.route || leg.mode,
-        product_kind: leg.product_kind || "sbahn",
-      });
-      const dirTxt = leg.headsign ? `<span class="tl-mid-dir">Richtung ${escapeHtml(leg.headsign)}</span>` : "";
-
-      return `
-        <div class="tl-leg ${isLd ? "is-ld" : ""}">
-          <span class="tl-leg-time">${escapeHtml(leg.dep_time)}</span>
-          <span class="tl-node-cell"><span class="tl-node-dot"></span><span class="tl-track-seg"></span></span>
-          <span class="tl-leg-stop">${escapeHtml(leg.from)}</span>
-          <span class="tl-leg-track">${fromTrack}</span>
-
-          <span></span>
-          <span class="tl-node-cell"><span class="tl-track-seg"></span></span>
-          <div class="tl-mid-row">${badge}${dirTxt}<span class="tl-mid-dur">${escapeHtml(leg.duration_str)}</span></div>
-          <span></span>
-
-          <span class="tl-leg-time">${escapeHtml(leg.arr_time)}</span>
-          <span class="tl-node-cell"><span class="tl-track-seg" style="flex:0 0 6px"></span><span class="tl-node-dot" style="margin-top:0"></span></span>
-          <span class="tl-leg-stop">${escapeHtml(leg.to)}</span>
-          <span class="tl-leg-track">${toTrack}</span>
-        </div>
-      `;
-    })
-    .join("");
-
-  return `<div class="journey-timeline">${rows}</div>`;
-}
-
 function renderConnectionCard(cand, isHero, forecastDay = null) {
   const itin = cand.itinerary;
   const badgesHtml = (itin.transit_badges || []).map(renderSbbBadge).join("");
@@ -374,25 +311,27 @@ function renderConnectionCard(cand, isHero, forecastDay = null) {
     ? `Schnällschti Flucht ${forecastDay.is_today ? "hüt" : "morn"}`
     : "Schnällschti Flucht";
   const kicker = isHero ? `<div class="conn-kicker">${kickerText}</div>` : "";
-  const vibe = isHero && cand.vibe ? `<p class="conn-vibe">${escapeHtml(cand.vibe)}</p>` : "";
 
   const sbbActionsHtml = isMobileDevice()
     ? `
-          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_app_url || cand.sbb_url)}" onclick="event.stopPropagation()">
+          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_app_url || cand.sbb_url)}">
             <span>SBB App</span>
             ${ICONS.external}
           </a>
-          <a class="sbb-btn-outline" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
+          <a class="sbb-btn-outline" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener">
             <span>sbb.ch</span>
           </a>`
     : `
-          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
+          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener">
             <span>SBB Fahrplan</span>
             ${ICONS.external}
           </a>`;
 
+  const meteoUrl =
+    cand.meteoswiss_url || "https://www.meteoschweiz.admin.ch/lokalprognose.html";
+
   return `
-    <article class="sbb-conn-card ${isHero ? "is-hero expanded" : "is-alt"}" data-cand-id="${escapeHtml(cand.id)}">
+    <article class="sbb-conn-card ${isHero ? "is-hero is-selected" : ""}" data-cand-id="${escapeHtml(cand.id)}">
       ${kicker}
       <div class="conn-dest-row">
         <div class="conn-dest-main">
@@ -405,7 +344,6 @@ function renderConnectionCard(cand, isHero, forecastDay = null) {
           <span>${weatherLabel}</span>
         </div>
       </div>
-      ${vibe}
 
       <div class="conn-products-row">
         ${badgesHtml || `<span class="sbb-badge bus">Fuesswäg</span>`}
@@ -430,13 +368,15 @@ function renderConnectionCard(cand, isHero, forecastDay = null) {
       </div>
       ${forecastHtml}
 
-      <div class="conn-details" ${isHero ? "" : "hidden"}>
-        ${renderTimeline(itin.legs)}
-        <div class="tl-actions">${sbbActionsHtml}
-          <button type="button" class="sbb-btn-outline js-show-map" data-cand-id="${escapeHtml(cand.id)}" onclick="event.stopPropagation()">
-            Uf de Charte
-          </button>
-        </div>
+      <div class="conn-actions">${sbbActionsHtml}
+        <a class="sbb-btn-outline" href="${escapeHtml(meteoUrl)}" target="_blank" rel="noopener">
+          ${ICONS.sun}
+          <span>MeteoSchweiz</span>
+          ${ICONS.external}
+        </a>
+        <button type="button" class="sbb-btn-outline js-show-map" data-cand-id="${escapeHtml(cand.id)}">
+          Uf de Charte
+        </button>
       </div>
     </article>
   `;
@@ -560,29 +500,25 @@ function renderResults(data) {
 
     els.resultsContent.innerHTML = nationalBanner + heroHtml + altsHtml;
 
-    els.resultsContent.querySelectorAll(".sbb-conn-card.is-alt").forEach((card) => {
-      card.addEventListener("click", () => {
+    const selectCard = (cid) => {
+      state.selectedCandidateId = cid;
+      els.resultsContent.querySelectorAll(".sbb-conn-card").forEach((el) => {
+        el.classList.toggle("is-selected", el.getAttribute("data-cand-id") === cid);
+      });
+    };
+
+    els.resultsContent.querySelectorAll(".sbb-conn-card").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("a, button")) return;
         const cid = card.getAttribute("data-cand-id");
-        const details = card.querySelector(".conn-details");
-        const wasHidden = details.hidden;
-        els.resultsContent.querySelectorAll(".sbb-conn-card.is-alt").forEach((other) => {
-          other.classList.remove("expanded");
-          other.querySelector(".conn-details").hidden = true;
-        });
-        if (wasHidden) {
-          card.classList.add("expanded");
-          details.hidden = false;
-          state.selectedCandidateId = cid;
-        } else {
-          state.selectedCandidateId = data.best.id;
-        }
+        selectCard(cid);
         if (state.mapExpanded) renderMapContent();
       });
     });
 
     els.resultsContent.querySelectorAll(".js-show-map").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.selectedCandidateId = btn.getAttribute("data-cand-id");
+        selectCard(btn.getAttribute("data-cand-id"));
         setMapExpanded(true);
         els.mapPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });

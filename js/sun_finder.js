@@ -4,12 +4,14 @@
 
 import {
   applyFogSimulation,
+  buildMeteoSwissLink,
   estimateFogCeiling,
   evaluateArrivalForecast,
   fetchIconChForecastBatch,
   fetchLiveStations,
   getNextDayDepartureInfo,
   getSolarStatus,
+  lookupMeteoSwissLinkForCoords,
 } from "./meteoswiss.js";
 import { CURATED_SPOTS } from "./spots.js";
 import {
@@ -177,6 +179,7 @@ function scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling) {
     lat: spot.lat,
     lon: spot.lon,
     sbb_station: spot.sbb_station,
+    meteoswiss_path: spot.meteoswiss_path || null,
     ticket_type: spot.ticket_type,
     ticket_label: spot.ticket_label,
     vibe: spot.vibe,
@@ -258,6 +261,7 @@ function buildCandidates(
       lat: s.lat,
       lon: s.lon,
       sbb_station: s.name,
+      meteoswiss_path: null,
       ticket_type: "ga",
       ticket_label: "Standard ÖV / GA",
       vibe: `Live-Sunne gmässe bi de Station ${s.name} (${s.abbr}).`,
@@ -316,6 +320,7 @@ function buildForecastCandidates(
       lat: spot.lat,
       lon: spot.lon,
       sbb_station: spot.sbb_station,
+      meteoswiss_path: spot.meteoswiss_path || null,
       ticket_type: spot.ticket_type,
       ticket_label: spot.ticket_label,
       vibe: spot.vibe,
@@ -411,15 +416,22 @@ async function routeCandidate(
     targetLon = nearest.lon;
   }
 
-  let itin = await planTransitNow(originLat, originLon, targetLat, targetLon, {
-    sbbDestName: sbbDest,
-    frStationName: originStation,
-    maxWalkS: 2400,
-    departureEpoch,
-  });
-  if (!itin) return null;
+  const [rawItin, meteoswissUrl] = await Promise.all([
+    planTransitNow(originLat, originLon, targetLat, targetLon, {
+      sbbDestName: sbbDest,
+      frStationName: originStation,
+      maxWalkS: 2400,
+      departureEpoch,
+    }),
+    cand.is_dynamic_smn
+      ? lookupMeteoSwissLinkForCoords(cand.lat, cand.lon).catch(() =>
+          buildMeteoSwissLink(null)
+        )
+      : Promise.resolve(buildMeteoSwissLink(cand.meteoswiss_path)),
+  ]);
+  if (!rawItin) return null;
 
-  itin = sanitizeItineraryLabels(itin, originLabel, cand.name);
+  const itin = sanitizeItineraryLabels(rawItin, originLabel, cand.name);
 
   const endEp = itin.end_epoch || refEpoch + itin.duration_s;
   const minutesFromNow = Math.max(1, Math.round((endEp - refEpoch) / 60.0));
@@ -439,6 +451,7 @@ async function routeCandidate(
     sbb_station: sbbDest,
     sbb_url: buildSbbLink(sbbFrom, sbbDest, sbbDate, sbbTime),
     sbb_app_url: buildSbbAppLink(sbbFrom, sbbDest, sbbDate, sbbTime),
+    meteoswiss_url: meteoswissUrl,
     minutes_from_now: minutesFromNow,
     wait_min: waitMin,
     rank_score: Math.round(rankScore * 100) / 100,

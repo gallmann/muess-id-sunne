@@ -595,3 +595,84 @@ export function evaluateArrivalForecast(forecast, arrivalEpochSec) {
     label,
   };
 }
+
+const METEOSWISS_FORECAST_BASE =
+  "https://www.meteoschweiz.admin.ch/lokalprognose";
+
+const METEOSWISS_EXONYMS = {
+  "genève": "genf",
+  "neuchâtel": "neuenburg",
+  fribourg: "freiburg",
+  sierre: "siders",
+  "delémont": "delsberg",
+  porrentruy: "pruntrut",
+};
+
+export function buildMeteoSwissLink(path = null) {
+  if (!path) return `${METEOSWISS_FORECAST_BASE}.html`;
+  const clean = String(path)
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/\.html$/i, "");
+  return clean
+    ? `${METEOSWISS_FORECAST_BASE}/${clean}.html`
+    : `${METEOSWISS_FORECAST_BASE}.html`;
+}
+
+export function slugifyMeteoPlace(name) {
+  if (!name) return "";
+  const trimmed = String(name).trim();
+  const lower = trimmed.toLowerCase();
+  const mapped = METEOSWISS_EXONYMS[lower] || lower;
+  const keepTrailingDash = trimmed.endsWith(")");
+  let slug = mapped
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "");
+  if (!keepTrailingDash) {
+    slug = slug.replace(/-+$/, "");
+  }
+  return /[a-z0-9]/.test(slug) ? slug : "";
+}
+
+export async function lookupMeteoSwissLinkForCoords(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return buildMeteoSwissLink(null);
+  }
+  const key = `${Number(lat).toFixed(3)}_${Number(lon).toFixed(3)}`;
+  const cached = GLOBAL_CACHE.get("meteoswiss_link", key, 86400 * 14);
+  if (cached) return cached;
+
+  try {
+    const url =
+      "https://api3.geo.admin.ch/rest/services/api/MapServer/identify" +
+      `?geometry=${encodeURIComponent(`${lon},${lat}`)}` +
+      "&geometryType=esriGeometryPoint&sr=4326" +
+      "&layers=all:ch.swisstopo-vd.ortschaftenverzeichnis_plz" +
+      "&tolerance=0&returnGeometry=false";
+    const resp = await fetchWithTimeout(url, 5000);
+    const data = await resp.json();
+    const attrs =
+      data &&
+      Array.isArray(data.results) &&
+      data.results[0] &&
+      data.results[0].attributes;
+    const plz = attrs && attrs.plz ? String(attrs.plz).trim() : "";
+    const slug = attrs && attrs.langtext ? slugifyMeteoPlace(attrs.langtext) : "";
+    if (/^\d{4}$/.test(plz) && slug) {
+      const link = buildMeteoSwissLink(`${slug}/${plz}`);
+      GLOBAL_CACHE.set("meteoswiss_link", key, link);
+      return link;
+    }
+  } catch {
+    // Fall back to main Lokalprognose page without caching errors
+  }
+
+  return buildMeteoSwissLink(null);
+}
+

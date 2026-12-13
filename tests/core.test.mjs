@@ -3,13 +3,17 @@ import test from "node:test";
 
 import {
   applyFogSimulation,
+  buildMeteoSwissLink,
   estimateFogCeiling,
   evaluateArrivalForecast,
   fetchIconChForecastBatch,
   getNextDayDepartureInfo,
   getSolarStatus,
+  lookupMeteoSwissLinkForCoords,
+  slugifyMeteoPlace,
   zurichDateTimeToUtc,
 } from "../js/meteoswiss.js";
+import { CURATED_SPOTS } from "../js/spots.js";
 import {
   applyArrivalForecastAdjustment,
   findSunEscape,
@@ -296,6 +300,8 @@ test("live escape from Zürich HB and Schaffhausen with simulated fog", async ()
   const blockedIds = new Set(["smn_lei", "smn_bez", "smn_goe", "smn_mub", "smn_psi"]);
   for (const cand of [zrh.best, ...zrh.alternatives]) {
     assert.ok(!blockedIds.has(cand.id));
+    assert.ok(cand.meteoswiss_url.startsWith("https://www.meteoschweiz.admin.ch/lokalprognose"));
+    assert.ok(cand.meteoswiss_url.endsWith(".html"));
   }
   for (const leg of zrh.best.itinerary.legs) {
     assert.ok(!["START", "END"].includes(leg.from.toUpperCase()));
@@ -314,6 +320,8 @@ test("live escape from Zürich HB and Schaffhausen with simulated fog", async ()
   assert.ok(sh.alternatives.length >= 3);
   for (const cand of [sh.best, ...sh.alternatives]) {
     assert.ok(!blockedIds.has(cand.id));
+    assert.ok(cand.meteoswiss_url.startsWith("https://www.meteoschweiz.admin.ch/lokalprognose"));
+    assert.ok(cand.meteoswiss_url.endsWith(".html"));
   }
   assert.ok(sh.best.itinerary.legs.length > 0);
   for (const leg of sh.best.itinerary.legs) {
@@ -452,5 +460,50 @@ test("live next-day findSunEscape evaluates tomorrow ICON-CH forecast and ÖV co
     assert.ok(nextDayRes.best.sbb_url.includes(`datum=${expectedDep.ymd}`));
     assert.ok(nextDayRes.best.sbb_app_url.includes(`date=${expectedDep.ymd}`));
     assert.ok(nextDayRes.best.arrival_forecast);
+    for (const cand of [nextDayRes.best, ...(nextDayRes.alternatives || [])]) {
+      assert.ok(cand.meteoswiss_url.startsWith("https://www.meteoschweiz.admin.ch/lokalprognose"));
+      assert.ok(cand.meteoswiss_url.endsWith(".html"));
+    }
   }
 });
+
+test("buildMeteoSwissLink, slugifyMeteoPlace, and CURATED_SPOTS meteoswiss_path", () => {
+  assert.equal(
+    buildMeteoSwissLink(),
+    "https://www.meteoschweiz.admin.ch/lokalprognose.html"
+  );
+  assert.equal(
+    buildMeteoSwissLink("/seewis-dorf/7212.html"),
+    "https://www.meteoschweiz.admin.ch/lokalprognose/seewis-dorf/7212.html"
+  );
+  assert.equal(
+    buildMeteoSwissLink("rigi-kulm"),
+    "https://www.meteoschweiz.admin.ch/lokalprognose/rigi-kulm.html"
+  );
+
+  assert.equal(slugifyMeteoPlace("Zürich"), "zuerich");
+  assert.equal(slugifyMeteoPlace("Neuchâtel"), "neuenburg");
+  assert.equal(slugifyMeteoPlace("Genève"), "genf");
+  assert.equal(slugifyMeteoPlace("Biel/Bienne"), "biel-bienne");
+  assert.equal(slugifyMeteoPlace("Blatten (Lötschen)"), "blatten-loetschen-");
+
+  assert.equal(CURATED_SPOTS.length, 49);
+  for (const spot of CURATED_SPOTS) {
+    assert.ok(spot.meteoswiss_path && typeof spot.meteoswiss_path === "string");
+    const url = buildMeteoSwissLink(spot.meteoswiss_path);
+    assert.ok(url.startsWith("https://www.meteoschweiz.admin.ch/lokalprognose/"));
+    assert.ok(url.endsWith(".html"));
+  }
+});
+
+test("live lookupMeteoSwissLinkForCoords resolves Swiss locality URLs", async () => {
+  assert.equal(
+    await lookupMeteoSwissLinkForCoords(46.4207, 7.8219),
+    "https://www.meteoschweiz.admin.ch/lokalprognose/blatten-loetschen-/3919.html"
+  );
+  assert.equal(
+    await lookupMeteoSwissLinkForCoords(47.0001, 6.9533),
+    "https://www.meteoschweiz.admin.ch/lokalprognose/neuenburg/2000.html"
+  );
+});
+
