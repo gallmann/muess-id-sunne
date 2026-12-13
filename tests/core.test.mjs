@@ -17,6 +17,7 @@ import {
 import { CURATED_SPOTS } from "../js/spots.js";
 import {
   applyArrivalForecastAdjustment,
+  filterAndSortByArrivalForecast,
   findSunEscape,
   isOriginClearingFaster,
   sanitizeItineraryLabels,
@@ -634,5 +635,87 @@ test("findOriginClearingTime & isOriginClearingFaster handle morning clearing, H
     false
   );
 });
+
+test("filterAndSortByArrivalForecast drops fading spots when sunny or clearing options exist", () => {
+  const adjValbella = applyArrivalForecastAdjustment(
+    {
+      id: "smn_vab",
+      rank_score: 117.6,
+      minutes_from_now: 123,
+      is_forecast_clearing: false,
+    },
+    {
+      sun_min_h: 0,
+      sun_pct: 0,
+      cloud_pct: 100,
+      precip_mm: 0.4,
+      trend: "fading",
+      label: "Zieht bis Akunft zue",
+    }
+  );
+  const adjBellinzona = applyArrivalForecastAdjustment(
+    {
+      id: "bellinzona",
+      rank_score: 173,
+      minutes_from_now: 167,
+      is_forecast_clearing: true,
+    },
+    {
+      sun_min_h: 43,
+      sun_pct: 72,
+      cloud_pct: 30,
+      precip_mm: 0,
+      trend: "sunny",
+      label: "Blibt sunnig",
+    }
+  );
+  const adjLugano = applyArrivalForecastAdjustment(
+    {
+      id: "lugano",
+      rank_score: 192,
+      minutes_from_now: 186,
+      is_forecast_clearing: true,
+    },
+    {
+      sun_min_h: 48,
+      sun_pct: 80,
+      cloud_pct: 20,
+      precip_mm: 0,
+      trend: "sunny",
+      label: "Blibt sunnig",
+    }
+  );
+
+  // Even with non-fading merged alongside fading, fading Valbella is removed and Bellinzona wins #1
+  const filtered = filterAndSortByArrivalForecast([adjValbella, adjLugano, adjBellinzona]);
+  assert.deepEqual(
+    filtered.map((c) => c.id),
+    ["bellinzona", "lugano"]
+  );
+
+  // If every candidate is fading, keep fallback sorted by rank_score rather than returning empty
+  const adjFading2 = applyArrivalForecastAdjustment(
+    {
+      id: "smn_sio",
+      rank_score: 210,
+      minutes_from_now: 200,
+      is_forecast_clearing: false,
+    },
+    {
+      sun_min_h: 5,
+      sun_pct: 8,
+      cloud_pct: 95,
+      precip_mm: 0,
+      trend: "fading",
+      label: "Zieht bis Akunft zue",
+    }
+  );
+  const allFadingFallback = filterAndSortByArrivalForecast([adjFading2, adjValbella]);
+  assert.deepEqual(
+    allFadingFallback.map((c) => c.id),
+    ["smn_vab", "smn_sio"]
+  );
+});
+
 
 

@@ -634,7 +634,7 @@ export function applyArrivalForecastAdjustment(cand, fc) {
 
   let penalty = 0;
   if (fc.trend === "fading") {
-    penalty = fc.precip_mm >= 0.3 ? 75 : 45;
+    penalty = fc.precip_mm >= 0.3 ? 240 : 180;
   } else if (fc.trend === "partly") {
     penalty = 10;
   } else if (fc.trend === "sunny" && fc.sun_min_h >= 45) {
@@ -647,6 +647,29 @@ export function applyArrivalForecastAdjustment(cand, fc) {
     arrival_forecast: fc,
     drop_clearing: false,
   };
+}
+
+export function filterAndSortByArrivalForecast(candidates) {
+  const nonDropped = candidates.filter((r) => !r.drop_clearing);
+  const nonFading = nonDropped.filter(
+    (r) => !(r.arrival_forecast && r.arrival_forecast.trend === "fading")
+  );
+  const pool = nonFading.length
+    ? nonFading
+    : nonDropped.length
+    ? nonDropped
+    : candidates;
+  return [...pool].sort((a, b) => {
+    const aFading =
+      a.arrival_forecast && a.arrival_forecast.trend === "fading" ? 1 : 0;
+    const bFading =
+      b.arrival_forecast && b.arrival_forecast.trend === "fading" ? 1 : 0;
+    return (
+      aFading - bFading ||
+      a.rank_score - b.rank_score ||
+      a.minutes_from_now - b.minutes_from_now
+    );
+  });
 }
 
 async function attachArrivalForecasts(
@@ -713,13 +736,7 @@ async function attachArrivalForecasts(
     };
   });
 
-  const kept = adjusted.filter((r) => !r.drop_clearing);
-  const finalPool = kept.length ? kept : adjusted;
-
-  finalPool.sort(
-    (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
-  );
-  return finalPool;
+  return filterAndSortByArrivalForecast(adjusted);
 }
 
 export function isOriginClearingFaster(originClearing, bestCandidate) {
@@ -971,10 +988,9 @@ export async function findSunEscape({
     if (
       hadRegional &&
       !ranNational &&
-      (routed.length < MIN_OPTIONS ||
-        routed.every(
-          (r) => r.arrival_forecast && r.arrival_forecast.trend === "fading"
-        ))
+      routed.filter(
+        (r) => !(r.arrival_forecast && r.arrival_forecast.trend === "fading")
+      ).length < MIN_OPTIONS
     ) {
       const nationalPool = sunnyPool
         .filter((c) => !seenIds.has(c.id))
@@ -993,13 +1009,13 @@ export async function findSunEscape({
           curatedForecastById,
           48
         );
-        routed = routed.concat(natWithFc).sort(
-          (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
-        );
+        routed = filterAndSortByArrivalForecast(routed.concat(natWithFc));
       }
     }
 
-    const expandedNational = !hadRegional && routed.length > 0;
+    const expandedNational =
+      (!hadRegional || routed.every((r) => r.region === "national")) &&
+      routed.length > 0;
 
     if (!forceSearch && isOriginClearingFaster(originClearing, routed[0])) {
       const timingPhrase =
@@ -1267,14 +1283,13 @@ export async function findSunEscape({
     curatedForecastById
   );
 
-  // If all regional options are forecast to fade (or clearing spots were dropped below MIN_OPTIONS), pull national sunny spots too
+  // If fewer than MIN_OPTIONS non-fading options remain, pull national sunny spots too
   if (
     hadRegional &&
     !ranNational &&
-    (routed.length < MIN_OPTIONS ||
-      routed.every(
-        (r) => r.arrival_forecast && r.arrival_forecast.trend === "fading"
-      ))
+    routed.filter(
+      (r) => !(r.arrival_forecast && r.arrival_forecast.trend === "fading")
+    ).length < MIN_OPTIONS
   ) {
     const nationalPool = sunnyPool
       .filter((c) => !seenIds.has(c.id))
@@ -1292,13 +1307,13 @@ export async function findSunEscape({
         nowEpoch,
         curatedForecastById
       );
-      routed = routed.concat(natWithFc).sort(
-        (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
-      );
+      routed = filterAndSortByArrivalForecast(routed.concat(natWithFc));
     }
   }
 
-  const expandedNational = !hadRegional && routed.length > 0;
+  const expandedNational =
+    (!hadRegional || routed.every((r) => r.region === "national")) &&
+    routed.length > 0;
 
   if (!forceSearch && !simulateFog && isOriginClearingFaster(originClearing, routed[0])) {
     const timingPhrase =
