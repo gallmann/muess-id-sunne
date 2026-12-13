@@ -25,7 +25,9 @@ const ICONS = {
   ferry: `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 9.5 4.5 5h7L13 9.5M2 12.5c1.5.8 3 .8 4.5 0s3-.8 4.5 0 3 .8 3 0M6.5 5V3h3v2"/></svg>`,
   station: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="2.5" width="10" height="9.5" rx="2"/><path d="M3 8h10M5.5 12 4 14M10.5 12l1.5 2"/></svg>`,
   pin: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 14s4.5-4.3 4.5-7.8a4.5 4.5 0 1 0-9 0C3.5 9.7 8 14 8 14Z"/><circle cx="8" cy="6.2" r="1.4"/></svg>`,
-  external: `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5H3.5v9h9v-3M9.5 2.5h4v4M13.5 2.5l-6 6"/></svg>`,
+  sbb: `<svg viewBox="0 0 28 16" width="24" height="14" fill="currentColor" aria-hidden="true"><path d="M8.2 2H11L5.4 8 11 14H8.2L2.6 8ZM19.8 2H17l5.6 6L17 14h2.8l5.6-6Z"/><rect x="4.8" y="6.9" width="18.4" height="2.2"/><rect x="12.9" y="2" width="2.2" height="12"/></svg>`,
+  meteoswiss: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true"><g stroke="#FFD426" stroke-width="1.6" stroke-linecap="round"><path d="M9.2 2.4v1.7M2.4 9.2h1.7M4.4 4.4l1.2 1.2M14 4.4l-1.2 1.2M4.4 14l1.2-1.2"/></g><circle cx="9.2" cy="9.2" r="3.9" fill="#FFD426"/><g fill="#FFFFFF"><rect x="7.4" y="13.5" width="13.6" height="5.5" rx="2.75"/><circle cx="15.2" cy="13.2" r="4"/><circle cx="11.1" cy="14.5" r="2.8"/></g></svg>`,
+  map: `<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 3.5 5.5 2l5 2 4-1.5v10l-4 1.5-5-2-4 1.5v-10Z"/><path d="M5.5 2v10M10.5 4v10"/></svg>`,
   moon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>`,
   cloud: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 9a4.5 4.5 0 0 0 0 9Z"/></svg>`,
   alert: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>`,
@@ -312,20 +314,10 @@ function renderConnectionCard(cand, isHero, forecastDay = null) {
     : "Schnällschti Flucht";
   const kicker = isHero ? `<div class="conn-kicker">${kickerText}</div>` : "";
 
-  const sbbActionsHtml = isMobileDevice()
-    ? `
-          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_app_url || cand.sbb_url)}">
-            <span>SBB App</span>
-            ${ICONS.external}
-          </a>
-          <a class="sbb-btn-outline" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener">
-            <span>sbb.ch</span>
-          </a>`
-    : `
-          <a class="sbb-btn-dark" href="${escapeHtml(cand.sbb_url)}" target="_blank" rel="noopener">
-            <span>SBB Fahrplan</span>
-            ${ICONS.external}
-          </a>`;
+  const mobile = isMobileDevice();
+  const sbbHref = mobile ? cand.sbb_app_url || cand.sbb_url : cand.sbb_url;
+  const sbbTarget = mobile ? "" : ' target="_blank" rel="noopener"';
+  const sbbLabel = mobile ? "In de SBB App öffne" : "Uf sbb.ch öffne";
 
   const meteoUrl =
     cand.meteoswiss_url || "https://www.meteoschweiz.admin.ch/lokalprognose.html";
@@ -368,14 +360,15 @@ function renderConnectionCard(cand, isHero, forecastDay = null) {
       </div>
       ${forecastHtml}
 
-      <div class="conn-actions">${sbbActionsHtml}
-        <a class="sbb-btn-outline" href="${escapeHtml(meteoUrl)}" target="_blank" rel="noopener">
-          ${ICONS.sun}
-          <span>MeteoSchweiz</span>
-          ${ICONS.external}
+      <div class="conn-actions">
+        <a class="icon-action-btn icon-btn-sbb" href="${escapeHtml(sbbHref)}"${sbbTarget} aria-label="${sbbLabel}" title="${sbbLabel}">
+          ${ICONS.sbb}
         </a>
-        <button type="button" class="sbb-btn-outline js-show-map" data-cand-id="${escapeHtml(cand.id)}">
-          Uf de Charte
+        <a class="icon-action-btn icon-btn-meteo" href="${escapeHtml(meteoUrl)}" target="_blank" rel="noopener" aria-label="MeteoSchweiz Prognose öffne" title="MeteoSchweiz Prognose öffne">
+          ${ICONS.meteoswiss}
+        </a>
+        <button type="button" class="icon-action-btn icon-btn-map js-show-map" data-cand-id="${escapeHtml(cand.id)}" aria-label="Uf de Charte aazeige" title="Uf de Charte aazeige">
+          ${ICONS.map}
         </button>
       </div>
     </article>

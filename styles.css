@@ -757,12 +757,62 @@ body {
 
 /* Card action buttons row */
 .conn-actions {
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--sbb-cloud);
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+.icon-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 6px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
+}
+
+.icon-action-btn:focus-visible {
+  outline: 2px solid var(--sbb-charcoal);
+  outline-offset: 2px;
+}
+
+.icon-btn-sbb {
+  background: var(--sbb-red);
+  border: 1px solid var(--sbb-red);
+  color: var(--sbb-white);
+}
+
+.icon-btn-sbb:hover {
+  background: var(--sbb-red-hover);
+  border-color: var(--sbb-red-hover);
+}
+
+.icon-btn-meteo {
+  background: linear-gradient(180deg, #2196f3 0%, #0268b1 100%);
+  border: 1px solid #0268b1;
+  color: var(--sbb-white);
+}
+
+.icon-btn-meteo:hover {
+  filter: brightness(0.92);
+}
+
+.icon-btn-map {
+  background: var(--sbb-white);
+  border: 1px solid var(--sbb-silver);
+  color: var(--sbb-charcoal);
+}
+
+.icon-btn-map:hover {
+  border-color: var(--sbb-charcoal);
+  background: var(--sbb-milk);
 }
 
 .sbb-btn-outline {
@@ -786,28 +836,6 @@ body {
 .sbb-btn-outline:hover {
   border-color: var(--sbb-charcoal);
   background: var(--sbb-milk);
-}
-
-.sbb-btn-dark {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 13px;
-  border-radius: 4px;
-  border: 1px solid var(--sbb-charcoal);
-  background: var(--sbb-charcoal);
-  color: var(--sbb-white);
-  text-decoration: none;
-  font-family: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.sbb-btn-dark:hover {
-  background: var(--sbb-black);
 }
 
 .alt-section-title {
