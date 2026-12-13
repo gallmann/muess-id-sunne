@@ -7,6 +7,7 @@ import {
   estimateFogCeiling,
   evaluateArrivalForecast,
   fetchIconChForecastBatch,
+  findOriginClearingTime,
   getNextDayDepartureInfo,
   getSolarStatus,
   lookupMeteoSwissLinkForCoords,
@@ -17,6 +18,7 @@ import { CURATED_SPOTS } from "../js/spots.js";
 import {
   applyArrivalForecastAdjustment,
   findSunEscape,
+  isOriginClearingFaster,
   sanitizeItineraryLabels,
 } from "../js/sun_finder.js";
 import {
@@ -25,6 +27,7 @@ import {
   decodePolyline,
   fmtDuration,
   geocodeSuggestions,
+  isForeignOrAllCapsStop,
   parseMotisItinerary,
 } from "../js/transit_router.js";
 
@@ -150,6 +153,13 @@ test("parseMotisItinerary extracts SBB metadata and sanitizes START/END", () => 
   assert.equal(parsed.first_transit.route, "RE48");
   assert.equal(parsed.first_transit.from_track, "3");
   assert.equal(parsed.first_transit.headsign, "Zürich HB");
+  assert.equal(parsed.first_transit.from_lat, 47.698);
+  assert.equal(parsed.first_transit.from_lon, 8.633);
+  assert.equal(parsed.first_transit.from_stop_id, "");
+
+  assert.equal(isForeignOrAllCapsStop("ZUERICH HB", "it-trenitalia_850003000"), true);
+  assert.equal(isForeignOrAllCapsStop("BELLINZONA", ""), true);
+  assert.equal(isForeignOrAllCapsStop("Zürich HB", "ch_8503000"), false);
 
   const legs = parsed.legs;
   assert.equal(legs[0].is_transfer, false);
@@ -506,4 +516,123 @@ test("live lookupMeteoSwissLinkForCoords resolves Swiss locality URLs", async ()
     "https://www.meteoschweiz.admin.ch/lokalprognose/neuenburg/2000.html"
   );
 });
+
+test("findOriginClearingTime & isOriginClearingFaster handle morning clearing, Hochnebel guard, rain spikes, and sunset cutoff", () => {
+  const zEpoch = (h, m = 0) =>
+    Math.round(zurichDateTimeToUtc(2026, 12, 13, h, m).getTime() / 1000);
+
+  // 1. Seewis 08:14 post-sunrise scenario vs Davos arrival at 10:06
+  const refMorning = zEpoch(8, 14);
+  const fcMorningClear = {
+    times_epoch: [zEpoch(8, 0), zEpoch(9, 0), zEpoch(10, 0), zEpoch(11, 0)],
+    sun_min_h: [0, 48, 58, 55],
+    cloud_pct: [90, 20, 10, 10],
+    precip_mm: [0, 0, 0, 0],
+    temp_c: [-0.5, 1.0, 2.5, 3.5],
+  };
+  const seewisClearing = findOriginClearingTime(fcMorningClear, refMorning, {
+    maxEpochSec: zEpoch(16, 10),
+    liveSunMin: 0,
+    fogDetected: false,
+    solarElevationDegVal: 3.0,
+  });
+  assert.ok(seewisClearing);
+  assert.equal(seewisClearing.local_time, "09:00");
+  assert.equal(seewisClearing.sun_min_h, 48);
+  assert.equal(seewisClearing.sun_pct, 80);
+  assert.equal(
+    isOriginClearingFaster(seewisClearing, { itinerary: { end_epoch: zEpoch(10, 6) } }),
+    true
+  );
+
+  // 2. Fast escape arriving at 09:40 beats 13:00 local clearing
+  const fcAfternoonClear = {
+    times_epoch: [zEpoch(9, 0), zEpoch(10, 0), zEpoch(13, 0), zEpoch(14, 0)],
+    sun_min_h: [0, 5, 45, 50],
+    cloud_pct: [100, 95, 25, 15],
+    precip_mm: [0, 0, 0, 0],
+    temp_c: [1, 1.5, 4, 4.5],
+  };
+  const lateClearing = findOriginClearingTime(fcAfternoonClear, zEpoch(9, 0));
+  assert.ok(lateClearing);
+  assert.equal(lateClearing.local_time, "13:00");
+  assert.equal(
+    isOriginClearingFaster(lateClearing, { itinerary: { end_epoch: zEpoch(9, 40) } }),
+    false
+  );
+
+  // 3. Stubborn Hochnebel model-contradiction guard:
+  // high solar elevation + live fog + 0/10 live, while ICON-CH past bucket already claims 50 Min/h
+  const fcWrongSunny = {
+    times_epoch: [zEpoch(10, 0), zEpoch(11, 0), zEpoch(12, 0)],
+    sun_min_h: [50, 55, 55],
+    cloud_pct: [10, 10, 10],
+    precip_mm: [0, 0, 0],
+  };
+  assert.equal(
+    findOriginClearingTime(fcWrongSunny, zEpoch(10, 25), {
+      liveSunMin: 0,
+      fogDetected: true,
+      solarElevationDegVal: 18,
+    }),
+    null
+  );
+
+  // 4. Genuine midday fog lift: past hour was 0/10, 11:00 and 12:00 both sunny
+  const fcRealLift = {
+    times_epoch: [zEpoch(10, 0), zEpoch(11, 0), zEpoch(12, 0)],
+    sun_min_h: [0, 45, 55],
+    cloud_pct: [95, 20, 10],
+    precip_mm: [0, 0, 0],
+  };
+  const middayLift = findOriginClearingTime(fcRealLift, zEpoch(10, 25), {
+    liveSunMin: 0,
+    fogDetected: true,
+    solarElevationDegVal: 18,
+  });
+  assert.ok(middayLift);
+  assert.equal(middayLift.local_time, "11:00");
+
+  // 5. Reject brief 1-hour sunbreak followed immediately by rain
+  const fcBriefBreak = {
+    times_epoch: [zEpoch(10, 0), zEpoch(11, 0), zEpoch(12, 0)],
+    sun_min_h: [0, 40, 5],
+    cloud_pct: [90, 40, 95],
+    precip_mm: [0, 0, 1.2],
+  };
+  assert.equal(findOriginClearingTime(fcBriefBreak, zEpoch(10, 15)), null);
+
+  // 6. Respect maxEpochSec sunset cutoff
+  const fcLateAfterSunset = {
+    times_epoch: [zEpoch(11, 0), zEpoch(17, 0), zEpoch(18, 0)],
+    sun_min_h: [0, 50, 50],
+    cloud_pct: [100, 10, 10],
+    precip_mm: [0, 0, 0],
+  };
+  assert.equal(
+    findOriginClearingTime(fcLateAfterSunset, zEpoch(11, 15), {
+      maxEpochSec: zEpoch(16, 10),
+    }),
+    null
+  );
+
+  // 7. Gray destination arriving at 08:49 but clearing at 09:00 is tied/beaten by 09:00 home clearing;
+  //    whereas a live-sunny destination arriving at 08:49 still beats 09:00 home clearing.
+  assert.equal(
+    isOriginClearingFaster(seewisClearing, {
+      is_forecast_clearing: true,
+      clearing_epoch: zEpoch(9, 0),
+      itinerary: { end_epoch: zEpoch(8, 49) },
+    }),
+    true
+  );
+  assert.equal(
+    isOriginClearingFaster(seewisClearing, {
+      is_forecast_clearing: false,
+      itinerary: { end_epoch: zEpoch(8, 49) },
+    }),
+    false
+  );
+});
+
 

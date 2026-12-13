@@ -783,25 +783,31 @@ body {
   outline-offset: 2px;
 }
 
-.icon-btn-sbb {
+.icon-btn-sbb,
+.icon-btn-sbb:visited {
   background: var(--sbb-red);
   border: 1px solid var(--sbb-red);
   color: var(--sbb-white);
 }
 
-.icon-btn-sbb:hover {
-  background: var(--sbb-red-hover);
-  border-color: var(--sbb-red-hover);
-}
-
-.icon-btn-meteo {
-  background: linear-gradient(180deg, #2196f3 0%, #0268b1 100%);
-  border: 1px solid #0268b1;
+.icon-btn-sbb:hover,
+.icon-btn-sbb:active {
+  background: var(--sbb-red-125);
+  border-color: var(--sbb-red-125);
   color: var(--sbb-white);
 }
 
-.icon-btn-meteo:hover {
-  filter: brightness(0.92);
+.icon-btn-meteo,
+.icon-btn-meteo:visited {
+  background: var(--sbb-white);
+  border: 1px solid var(--sbb-silver);
+  overflow: hidden;
+}
+
+.icon-btn-meteo:hover,
+.icon-btn-meteo:active {
+  border-color: #32567a;
+  filter: brightness(0.95);
 }
 
 .icon-btn-map {

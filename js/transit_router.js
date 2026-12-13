@@ -404,6 +404,14 @@ export function buildSbbAppLink(fromName, toName, dateYmd = "", timeHHMM = "") {
   return `https://a.sbbmobile.ch/timetable?${params}`;
 }
 
+export function isForeignOrAllCapsStop(name, stopId = "") {
+  const s = String(name || "").trim();
+  if (!s) return false;
+  const id = String(stopId || "").trim().toLowerCase();
+  if (/^(it|de|fr|at|eu)-/.test(id)) return true;
+  return /[A-Z]{3}/.test(s) && s === s.toUpperCase();
+}
+
 export function classifyProductKind(mode, route) {
   if (mode === "WALK") return "walk";
   const r = String(route || "").trim().toUpperCase();
@@ -480,6 +488,9 @@ function finalizeItinerary({ startIso, endIso, durS, legs, source }) {
       product_kind: ft.product_kind,
       mode: ft.mode,
       from: ft.from,
+      from_lat: ft.from_lat ?? null,
+      from_lon: ft.from_lon ?? null,
+      from_stop_id: ft.from_stop_id || "",
       from_track: ft.from_track,
       headsign: ft.headsign,
       dep_date: ft.dep_date || isoToLocalDate(startIso),
@@ -587,6 +598,9 @@ export function parseMotisItinerary(rawItin) {
       headsign,
       from: String(frObj.name || "Start"),
       to: String(toObj.name || "Ziel"),
+      from_lat: Number.isFinite(Number(frObj.lat)) ? Number(frObj.lat) : null,
+      from_lon: Number.isFinite(Number(frObj.lon)) ? Number(frObj.lon) : null,
+      from_stop_id: String(frObj.stopId || ""),
       from_track: fromTrack,
       to_track: toTrack,
       distance_m: distanceM,

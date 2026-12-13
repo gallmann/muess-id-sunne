@@ -9,6 +9,7 @@ import {
   evaluateArrivalForecast,
   fetchIconChForecastBatch,
   fetchLiveStations,
+  findOriginClearingTime,
   getNextDayDepartureInfo,
   getSolarStatus,
   lookupMeteoSwissLinkForCoords,
@@ -18,6 +19,7 @@ import {
   buildSbbAppLink,
   buildSbbLink,
   distKm,
+  isForeignOrAllCapsStop,
   planTransitNow,
   reverseGeocode,
 } from "./transit_router.js";
@@ -196,6 +198,7 @@ function scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling) {
 }
 
 const SKIP_DYNAMIC_SMN = new Set(["LEI", "BEZ", "GOE", "MUB", "PSI"]);
+const MIN_ESCAPE_KM = 0.8;
 
 function buildCandidates(
   originLat,
@@ -213,10 +216,11 @@ function buildCandidates(
 
   const candidates = [];
   for (const spot of CURATED_SPOTS) {
+    const rawDistKm = distKm([originLat, originLon], [spot.lat, spot.lon]);
+    if (rawDistKm < MIN_ESCAPE_KM) continue;
     const scored = scoreCuratedSpot(spot, stationsByAbbr, validStations, fogCeiling);
     if (scored) {
-      const straightKm =
-        Math.round(distKm([originLat, originLon], [scored.lat, scored.lon]) * 10) / 10;
+      const straightKm = Math.round(rawDistKm * 10) / 10;
       scored.straight_km = straightKm;
 
       const rawFc = curatedForecastById ? curatedForecastById.get(spot.id) : null;
@@ -247,6 +251,10 @@ function buildCandidates(
       continue;
     }
     if (s.sun_min < 5.0 || (s.precip_mm || 0.0) >= 0.2 || s.elevation_m > 2550) {
+      continue;
+    }
+    const smnDistKm = distKm([originLat, originLon], [s.lat, s.lon]);
+    if (smnDistKm < MIN_ESCAPE_KM) {
       continue;
     }
     if (candidates.some((c) => distKm([s.lat, s.lon], [c.lat, c.lon]) < 4.0)) {
@@ -282,8 +290,7 @@ function buildCandidates(
       is_forecast_clearing: false,
       pre_arrival_forecast: null,
       pool_sun: Math.round(Number(s.sun_min) * 10) / 10,
-      straight_km:
-        Math.round(distKm([originLat, originLon], [s.lat, s.lon]) * 10) / 10,
+      straight_km: Math.round(smnDistKm * 10) / 10,
     });
   }
 
@@ -301,8 +308,10 @@ function buildForecastCandidates(
     const rawFc = curatedForecastById ? curatedForecastById.get(spot.id) : null;
     if (!rawFc) continue;
 
-    const straightKm =
-      Math.round(distKm([originLat, originLon], [spot.lat, spot.lon]) * 10) / 10;
+    const rawDistKm = distKm([originLat, originLon], [spot.lat, spot.lon]);
+    if (rawDistKm < MIN_ESCAPE_KM) continue;
+
+    const straightKm = Math.round(rawDistKm * 10) / 10;
     const estTravelSec = Math.max(
       1500,
       Math.min(12600, Math.round((straightKm / 40.0) * 3600 + 900))
@@ -432,6 +441,44 @@ async function routeCandidate(
   if (!rawItin) return null;
 
   const itin = sanitizeItineraryLabels(rawItin, originLabel, cand.name);
+
+  if (
+    itin.first_transit &&
+    isForeignOrAllCapsStop(itin.first_transit.from, itin.first_transit.from_stop_id)
+  ) {
+    const ft = itin.first_transit;
+    const rawFrom = ft.from;
+    let canonicalFrom = null;
+    const originIsStation =
+      originStation &&
+      !/^-?\d+(?:\.\d+)?\s*,/.test(originStation) &&
+      !isForeignOrAllCapsStop(originStation);
+    if (
+      originIsStation &&
+      ft.from_lat != null &&
+      ft.from_lon != null &&
+      distKm([originLat, originLon], [ft.from_lat, ft.from_lon]) <= 0.45
+    ) {
+      canonicalFrom = originStation;
+    } else if (ft.from_lat != null && ft.from_lon != null) {
+      const revFt = await reverseGeocode(ft.from_lat, ft.from_lon);
+      if (
+        revFt &&
+        revFt.station_name &&
+        revFt.distance_m !== null &&
+        revFt.distance_m <= 500
+      ) {
+        canonicalFrom = revFt.station_name;
+      }
+    }
+    if (canonicalFrom) {
+      ft.from = canonicalFrom;
+      const firstTransitLeg = (itin.legs || []).find((l) => l.mode !== "WALK");
+      if (firstTransitLeg && firstTransitLeg.from === rawFrom) {
+        firstTransitLeg.from = canonicalFrom;
+      }
+    }
+  }
 
   const endEp = itin.end_epoch || refEpoch + itin.duration_s;
   const minutesFromNow = Math.max(1, Math.round((endEp - refEpoch) / 60.0));
@@ -652,7 +699,18 @@ async function attachArrivalForecasts(
       (res.itinerary && res.itinerary.end_epoch) ||
       refEpoch + ((res.itinerary && res.itinerary.duration_s) || 0);
     const fc = evaluateArrivalForecast(rawByIdx[idx], arrEp);
-    return applyArrivalForecastAdjustment(res, fc);
+    const adj = applyArrivalForecastAdjustment(res, fc);
+    const candClearing =
+      res.is_forecast_clearing || res.is_forecast_only
+        ? findOriginClearingTime(
+            rawByIdx[idx],
+            res.is_forecast_only ? refEpoch - 1 : refEpoch
+          )
+        : null;
+    return {
+      ...adj,
+      clearing_epoch: candClearing ? candClearing.epoch : null,
+    };
   });
 
   const kept = adjusted.filter((r) => !r.drop_clearing);
@@ -662,6 +720,20 @@ async function attachArrivalForecasts(
     (a, b) => a.rank_score - b.rank_score || a.minutes_from_now - b.minutes_from_now
   );
   return finalPool;
+}
+
+export function isOriginClearingFaster(originClearing, bestCandidate) {
+  if (!originClearing || !bestCandidate || !bestCandidate.itinerary) {
+    return false;
+  }
+  const bestEndEpoch = bestCandidate.itinerary.end_epoch || null;
+  if (!bestEndEpoch) return false;
+  const effectiveSunEpoch =
+    (bestCandidate.is_forecast_clearing || bestCandidate.is_forecast_only) &&
+    bestCandidate.clearing_epoch
+      ? Math.max(bestEndEpoch, bestCandidate.clearing_epoch)
+      : bestEndEpoch;
+  return originClearing.epoch <= effectiveSunEpoch;
 }
 
 export async function findSunEscape({
@@ -764,6 +836,9 @@ export async function findSunEscape({
     }
 
     const refEpoch = nextDep.epoch;
+    const originClearing = findOriginClearingTime(originRawFc, refEpoch, {
+      maxEpochSec: maxArrivalEpoch,
+    });
     const candidates = buildForecastCandidates(
       lat,
       lon,
@@ -848,6 +923,25 @@ export async function findSunEscape({
     }
 
     if (!routed.length) {
+      if (!forceSearch && originClearing) {
+        return {
+          status: "clearing_soon",
+          simulate_fog: false,
+          forecast_day: forecastDay,
+          obs_time_local: "",
+          origin,
+          origin_weather: originWeather,
+          origin_clearing: originClearing,
+          fog_ceiling: fogCeiling,
+          solar: targetSolar,
+          message: `Luut MeteoSchweiz ICON-CH söll's ${
+            nextDep.is_today ? "hüt" : "morn"
+          } bi dir (${originLabel}) scho ca. am ${originClearing.local_time} sunnig werde (~${originClearing.sun_pct}% Sunne). Blib ruhig dihei!`,
+          best: null,
+          alternatives: [],
+          stations: forecastStations,
+        };
+      }
       return {
         status: "no_sun_anywhere",
         simulate_fog: false,
@@ -907,6 +1001,33 @@ export async function findSunEscape({
 
     const expandedNational = !hadRegional && routed.length > 0;
 
+    if (!forceSearch && isOriginClearingFaster(originClearing, routed[0])) {
+      const timingPhrase =
+        routed[0].itinerary &&
+        routed[0].itinerary.end_epoch &&
+        originClearing.epoch <= routed[0].itinerary.end_epoch
+          ? `— schneller als d'Reis uf ${routed[0].name} (Akunft ${routed[0].itinerary.arr_time})`
+          : `— gliich schnäll wie z'${routed[0].name}`;
+      return {
+        status: "clearing_soon",
+        expanded_national: expandedNational,
+        simulate_fog: false,
+        forecast_day: forecastDay,
+        obs_time_local: "",
+        origin,
+        origin_weather: originWeather,
+        origin_clearing: originClearing,
+        fog_ceiling: fogCeiling,
+        solar: targetSolar,
+        message: `Luut MeteoSchweiz ICON-CH söll's ${
+          nextDep.is_today ? "hüt" : "morn"
+        } bi dir (${originLabel}) scho ca. am ${originClearing.local_time} sunnig werde (~${originClearing.sun_pct}% Sunne) ${timingPhrase}. Blib ruhig dihei!`,
+        best: routed[0],
+        alternatives: routed.slice(1, 5),
+        stations: forecastStations,
+      };
+    }
+
     return {
       status: "found",
       expanded_national: expandedNational,
@@ -915,6 +1036,7 @@ export async function findSunEscape({
       obs_time_local: "",
       origin,
       origin_weather: originWeather,
+      origin_clearing: originClearing,
       fog_ceiling: fogCeiling,
       solar: targetSolar,
       best: routed[0],
@@ -923,17 +1045,20 @@ export async function findSunEscape({
     };
   }
 
-  const [rev, rawStations, curatedForecasts] = await Promise.all([
+  const [rev, rawStations, forecastBatch] = await Promise.all([
     reverseGeocode(lat, lon),
     fetchLiveStations(),
-    simulateFog ? Promise.resolve([]) : fetchIconChForecastBatch(CURATED_SPOTS),
+    simulateFog
+      ? Promise.resolve([])
+      : fetchIconChForecastBatch([{ lat, lon }, ...CURATED_SPOTS]),
   ]);
 
+  const originRawFc = !simulateFog && forecastBatch.length ? forecastBatch[0] : null;
   const curatedForecastById = new Map();
-  if (!simulateFog && curatedForecasts.length === CURATED_SPOTS.length) {
+  if (!simulateFog && forecastBatch.length === CURATED_SPOTS.length + 1) {
     for (let i = 0; i < CURATED_SPOTS.length; i++) {
-      if (curatedForecasts[i]) {
-        curatedForecastById.set(CURATED_SPOTS[i].id, curatedForecasts[i]);
+      if (forecastBatch[i + 1]) {
+        curatedForecastById.set(CURATED_SPOTS[i].id, forecastBatch[i + 1]);
       }
     }
   }
@@ -1011,6 +1136,14 @@ export async function findSunEscape({
   }
 
   const nowEpoch = effectiveNow.getTime() / 1000.0;
+  const originClearing = simulateFog
+    ? null
+    : findOriginClearingTime(originRawFc, nowEpoch, {
+        maxEpochSec: solar.sunset_epoch ? solar.sunset_epoch - 20 * 60 : null,
+        liveSunMin: originWeather.sun_min,
+        fogDetected: Boolean(fogCeiling && fogCeiling.detected),
+        solarElevationDegVal: solar.elevation_deg,
+      });
   const candidates = buildCandidates(
     lat,
     lon,
@@ -1095,6 +1228,23 @@ export async function findSunEscape({
   }
 
   if (!routed.length) {
+    if (!forceSearch && !simulateFog && originClearing) {
+      return {
+        status: "clearing_soon",
+        simulate_fog: false,
+        forecast_day: null,
+        obs_time_local: obsTimeLocal,
+        origin,
+        origin_weather: originWeather,
+        origin_clearing: originClearing,
+        fog_ceiling: fogCeiling,
+        solar,
+        message: `Luut MeteoSchweiz ICON-CH söll's bi dir (${originLabel}) scho ca. am ${originClearing.local_time} sunnig werde (~${originClearing.sun_pct}% Sunne). Blib ruhig dihei!`,
+        best: null,
+        alternatives: [],
+        stations: compact,
+      };
+    }
     return {
       status: "no_sun_anywhere",
       simulate_fog: simulateFog,
@@ -1150,6 +1300,31 @@ export async function findSunEscape({
 
   const expandedNational = !hadRegional && routed.length > 0;
 
+  if (!forceSearch && !simulateFog && isOriginClearingFaster(originClearing, routed[0])) {
+    const timingPhrase =
+      routed[0].itinerary &&
+      routed[0].itinerary.end_epoch &&
+      originClearing.epoch <= routed[0].itinerary.end_epoch
+        ? `— schneller als d'Reis uf ${routed[0].name} (Akunft ${routed[0].itinerary.arr_time})`
+        : `— gliich schnäll wie z'${routed[0].name}`;
+    return {
+      status: "clearing_soon",
+      expanded_national: expandedNational,
+      simulate_fog: false,
+      forecast_day: null,
+      obs_time_local: obsTimeLocal,
+      origin,
+      origin_weather: originWeather,
+      origin_clearing: originClearing,
+      fog_ceiling: fogCeiling,
+      solar,
+      message: `Luut MeteoSchweiz ICON-CH söll's bi dir (${originLabel}) scho ca. am ${originClearing.local_time} sunnig werde (~${originClearing.sun_pct}% Sunne) ${timingPhrase}. Blib ruhig dihei!`,
+      best: routed[0],
+      alternatives: routed.slice(1, 5),
+      stations: compact,
+    };
+  }
+
   return {
     status: "found",
     expanded_national: expandedNational,
@@ -1158,6 +1333,7 @@ export async function findSunEscape({
     obs_time_local: obsTimeLocal,
     origin,
     origin_weather: originWeather,
+    origin_clearing: originClearing,
     fog_ceiling: fogCeiling,
     solar,
     best: routed[0],

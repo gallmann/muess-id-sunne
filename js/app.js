@@ -26,7 +26,7 @@ const ICONS = {
   station: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="2.5" width="10" height="9.5" rx="2"/><path d="M3 8h10M5.5 12 4 14M10.5 12l1.5 2"/></svg>`,
   pin: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 14s4.5-4.3 4.5-7.8a4.5 4.5 0 1 0-9 0C3.5 9.7 8 14 8 14Z"/><circle cx="8" cy="6.2" r="1.4"/></svg>`,
   sbb: `<svg viewBox="0 0 28 16" width="24" height="14" fill="currentColor" aria-hidden="true"><path d="M8.2 2H11L5.4 8 11 14H8.2L2.6 8ZM19.8 2H17l5.6 6L17 14h2.8l5.6-6Z"/><rect x="4.8" y="6.9" width="18.4" height="2.2"/><rect x="12.9" y="2" width="2.2" height="12"/></svg>`,
-  meteoswiss: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true"><g stroke="#FFD426" stroke-width="1.6" stroke-linecap="round"><path d="M9.2 2.4v1.7M2.4 9.2h1.7M4.4 4.4l1.2 1.2M14 4.4l-1.2 1.2M4.4 14l1.2-1.2"/></g><circle cx="9.2" cy="9.2" r="3.9" fill="#FFD426"/><g fill="#FFFFFF"><rect x="7.4" y="13.5" width="13.6" height="5.5" rx="2.75"/><circle cx="15.2" cy="13.2" r="4"/><circle cx="11.1" cy="14.5" r="2.8"/></g></svg>`,
+  meteoswiss: `<svg viewBox="0 0 100 100" width="38" height="38" aria-hidden="true"><rect width="100" height="100" fill="#FFFFFF"/><polygon points="78,0 100,0 100,100 0,100 0,78" fill="#32567A"/><path d="M14 16.5Q25 13 36 16.5L35.5 24C35.2 31 30.8 36 25 38.8 19.2 36 14.8 31 14.5 24Z" fill="#FC0002"/><rect x="22.8" y="18.6" width="4.4" height="13.8" fill="#FFFFFF"/><rect x="18.1" y="23.3" width="13.8" height="4.4" fill="#FFFFFF"/><g stroke="#F9C91D" stroke-width="3.4" stroke-linecap="round"><path d="M70.5 36.2V30.8M59.3 40.8 55.5 37M81.7 40.8 85.5 37M86.3 52h5.4M81.7 63.2 85.5 67"/></g><circle cx="70.5" cy="52" r="11.5" fill="#F9C91D"/><g fill="#32567A"><circle cx="37.5" cy="72" r="13.5"/><circle cx="51.5" cy="61.5" r="17"/><circle cx="67.5" cy="70.5" r="15"/><rect x="37.5" y="65.5" width="30" height="20"/></g><g fill="#FFFFFF"><circle cx="37.5" cy="72" r="10"/><circle cx="51.5" cy="61.5" r="13.5"/><circle cx="67.5" cy="70.5" r="11.5"/><rect x="37.5" y="69" width="30" height="13"/></g></svg>`,
   map: `<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 3.5 5.5 2l5 2 4-1.5v10l-4 1.5-5-2-4 1.5v-10Z"/><path d="M5.5 2v10M10.5 4v10"/></svg>`,
   moon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>`,
   cloud: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 9a4.5 4.5 0 0 0 0 9Z"/></svg>`,
@@ -78,6 +78,7 @@ const els = {
   mapPanel: document.getElementById("map-panel"),
   btnToggleMap: document.getElementById("btn-toggle-map"),
   mapContainerWrap: document.getElementById("map-container-wrap"),
+  mapToggleTitle: document.getElementById("map-toggle-title"),
   mapLegendSun: document.getElementById("map-legend-sun"),
   footerMeta: document.getElementById("footer-meta"),
   btnToggleSim: document.getElementById("btn-toggle-sim"),
@@ -407,6 +408,12 @@ function renderResults(data) {
     els.topbarWeather.hidden = true;
   }
 
+  if (els.mapToggleTitle) {
+    els.mapToggleTitle.textContent = data.forecast_day
+      ? "Prognose Sunne-Charte & Route"
+      : "Live Sunne-Charte & Route";
+  }
+
   if (els.mapLegendSun) {
     els.mapLegendSun.textContent = data.forecast_day ? "Sunne (≥50%)" : "Sunne (≥5/10)";
   }
@@ -463,6 +470,34 @@ function renderResults(data) {
     document.getElementById("btn-force-search").onclick = () => {
       runEscapeSearch({ ...state.lastOrigin, forceSearch: true });
     };
+  } else if (data.status === "clearing_soon") {
+    const clearTitle = data.forecast_day
+      ? `Bi dir macht's ${data.forecast_day.is_today ? "hüt" : "morn"} gli uf!`
+      : "Bi dir macht's gli uf!";
+    const showAnywayBtn = data.best
+      ? `<div class="status-actions">
+           <button type="button" class="sbb-btn-primary" id="btn-show-anyway">
+             Trotzdem Verbindige aazeige
+           </button>
+         </div>`
+      : "";
+    els.resultsContent.innerHTML = `
+      <div class="sbb-panel status-card">
+        <div class="status-icon-wrap">${ICONS.sun}</div>
+        <h2>${clearTitle}</h2>
+        <p>${escapeHtml(data.message)}</p>
+        ${showAnywayBtn}
+      </div>
+    `;
+    const btnShowAnyway = document.getElementById("btn-show-anyway");
+    if (btnShowAnyway && data.best) {
+      btnShowAnyway.onclick = () => {
+        const revealed = { ...data, status: "found" };
+        state.resultData = revealed;
+        state.selectedCandidateId = data.best.id;
+        renderResults(revealed);
+      };
+    }
   } else if (data.status === "no_sun_anywhere") {
     const noSunTitle = data.forecast_day
       ? `${data.forecast_day.is_today ? "Hüt" : "Morn"} überall grau — blib dihei!`

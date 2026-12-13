@@ -596,6 +596,78 @@ export function evaluateArrivalForecast(forecast, arrivalEpochSec) {
   };
 }
 
+export function findOriginClearingTime(forecast, refEpochSec, options = {}) {
+  if (!forecast || !forecast.times_epoch || !forecast.times_epoch.length) {
+    return null;
+  }
+
+  const {
+    maxEpochSec = null,
+    minSunMinH = 35,
+    maxPrecipMm = 0.2,
+    liveSunMin = null,
+    fogDetected = false,
+    solarElevationDegVal = null,
+  } = options;
+
+  const { times_epoch, sun_min_h, precip_mm, temp_c } = forecast;
+
+  // Guard against stubborn Hochnebel where ICON-CH thinks it is already sunny
+  // at high sun elevation, while live observations still read near 0/10.
+  if (
+    liveSunMin !== null &&
+    liveSunMin < 2.0 &&
+    fogDetected &&
+    (solarElevationDegVal === null || solarElevationDegVal >= 10.0)
+  ) {
+    let latestPastIdx = -1;
+    for (let i = 0; i < times_epoch.length; i++) {
+      if (times_epoch[i] <= refEpochSec) {
+        latestPastIdx = i;
+      } else {
+        break;
+      }
+    }
+    if (
+      latestPastIdx >= 0 &&
+      (sun_min_h[latestPastIdx] ?? 0) >= minSunMinH &&
+      (precip_mm[latestPastIdx] ?? 0) < maxPrecipMm
+    ) {
+      return null;
+    }
+  }
+
+  for (let i = 0; i < times_epoch.length; i++) {
+    const t = times_epoch[i];
+    if (t <= refEpochSec) continue;
+    if (maxEpochSec !== null && t > maxEpochSec) break;
+
+    const sun = sun_min_h[i] ?? 0;
+    const precip = precip_mm[i] ?? 0;
+    if (sun >= minSunMinH && precip < maxPrecipMm) {
+      if (
+        i + 1 < times_epoch.length &&
+        (maxEpochSec === null || times_epoch[i + 1] <= maxEpochSec)
+      ) {
+        const nextSun = sun_min_h[i + 1] ?? 0;
+        const nextPrecip = precip_mm[i + 1] ?? 0;
+        if (nextPrecip >= 0.3 || nextSun < 25) continue;
+      }
+
+      return {
+        epoch: t,
+        local_time: formatZurichHHMM(new Date(t * 1000)),
+        minutes_from_ref: Math.max(1, Math.round((t - refEpochSec) / 60)),
+        sun_min_h: sun,
+        sun_pct: Math.round((sun / 60) * 100),
+        temp_c: Array.isArray(temp_c) ? temp_c[i] ?? null : null,
+      };
+    }
+  }
+
+  return null;
+}
+
 const METEOSWISS_FORECAST_BASE =
   "https://www.meteoschweiz.admin.ch/lokalprognose";
 
